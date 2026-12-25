@@ -12,8 +12,9 @@ public class UIToolkitIntegrationExample : MonoBehaviour
     public ProjectSaveManager projectSaver;
     public ProjectLoadManager projectLoader;
 
-    // Track active project name for save defaults
+#if UNITY_EDITOR
     private string activeProjectName = "Untitled_Project";
+#endif
 
     private void OnEnable()
     {

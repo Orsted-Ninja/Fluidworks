@@ -8,6 +8,7 @@ Shader "AeroFlow/VertexColorURP"
 
     SubShader
     {
+        PackageRequirements { "com.unity.render-pipelines.universal" }
         Tags
         {
             "RenderPipeline" = "UniversalPipeline"

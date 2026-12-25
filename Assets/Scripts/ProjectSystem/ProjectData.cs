@@ -16,6 +16,7 @@ namespace FluidWorks.ProjectSystem
     {
         public string modelPath;
         public Vector3 modelScale;
+        public float userScale;
         public Vector3 modelRotation;
         public Vector3 boundingBoxSize;
         public int triangleCount;
@@ -25,6 +26,8 @@ namespace FluidWorks.ProjectSystem
     public class SolverParameters
     {
         public string solverType;
+        public WindTunnelSettings windSettings;
+        public bool rawSolverOnly;
         public int gridSizeX;
         public int gridSizeY;
         public int gridSizeZ;

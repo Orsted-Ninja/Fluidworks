@@ -461,7 +461,7 @@ namespace AeroFlow.UI
 
             SetLabel(_resTorque, $"{diag.torque:F2} Nm");
             SetLabel(_resPower, $"{diag.power:F1} W");
-            SetLabel(_resEfficiency, $"{diag.efficiency * 100f:F1} %");
+            SetLabel(_resEfficiency, diag.efficiencyValid ? $"{diag.efficiency:P1}" : "N/A");
             SetLabel(_resSwirl, $"{diag.meanSwirl:F2} m/s");
             SetLabel(_resReynolds, $"{diag.machineReynolds:F0}");
             SetLabel(_resMeanVel, $"{diag.meanVelocity:F2} m/s");

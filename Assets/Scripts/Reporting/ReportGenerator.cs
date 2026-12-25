@@ -260,22 +260,9 @@ namespace FluidWorks.Reporting
 
         private string GenerateConclusion(string type, float div, float pressDrop, float maxVel)
         {
-            string summary = $"<b>{type} Assessment:</b> ";
-            
-            if (div < 0.005f)
-                summary += "Solver converged successfully. Results are numerically stable. ";
-            else
-                summary += "Solver divergence detected; results may require further refinement. ";
-
-            if (pressDrop > 500f)
-                summary += "Significant pressure drop observed, indicating high drag or energy loss. ";
-            else
-                summary += "Low pressure drop indicates a highly optimized flow path. ";
-
-            if (maxVel > 100f)
-                summary += "High flow acceleration detected, potential for structural stress or cavitation in extreme zones. ";
-
-            return summary;
+            return $"<b>{type} assessment</b> Mean absolute divergence after projection was {div:G4} 1/s. "
+                + $"The estimated pressure difference was {pressDrop:G4} Pa and peak speed was {maxVel:G4} m/s. "
+                + "A single snapshot cannot establish convergence. Check mass balance and repeat with finer grids and smaller time steps.";
         }
 
         private static string BuildResultsOverviewRows(SimulationMetrics m)
@@ -310,9 +297,9 @@ namespace FluidWorks.Reporting
 
             if (string.Equals(m.simulationMode, "RotatingMachinery", StringComparison.OrdinalIgnoreCase))
             {
-                AppendHtmlRow(sb, "Torque", $"{m.machineryTorque:F2} Nm");
-                AppendHtmlRow(sb, "Power", $"{m.machineryPower:F1} W");
-                AppendHtmlRow(sb, "Efficiency", $"{m.machineryEfficiency:P1}");
+                AppendHtmlRow(sb, "Estimated torque", $"{m.machineryTorque:F2} Nm");
+                AppendHtmlRow(sb, "Estimated power", $"{m.machineryPower:F1} W");
+                AppendHtmlRow(sb, "Efficiency", m.machineryEfficiencyValid ? $"{m.machineryEfficiency:P1}" : "N/A");
                 AppendHtmlRow(sb, "Machine Reynolds", $"{m.reynolds:E2}");
                 AppendHtmlRow(sb, "Angular Velocity", $"{m.machineryAngularVelocity:F2} rad/s");
                 AppendHtmlRow(sb, "Tip-Speed Ratio", $"{m.machineryTipSpeedRatio:F2}");
@@ -358,7 +345,7 @@ namespace FluidWorks.Reporting
                 AppendHtmlRow(sb, "Flow Regime", m.flowRegime ?? "-");
                 AppendHtmlRow(sb, "Assessment", m.assessment ?? "-");
                 AppendHtmlRow(sb, "Overall Rating", m.qualityRating ?? "-");
-                AppendHtmlRow(sb, "Quality Score", $"{m.qualityScore:P0}");
+                AppendHtmlRow(sb, "Quality Score", m.simulationMode == "RotatingMachinery" ? "N/A" : $"{m.qualityScore:P0}");
                 AppendHtmlRow(sb, "Suggestions", m.qualityTips ?? "-");
                 return sb.ToString();
             }
@@ -371,7 +358,7 @@ namespace FluidWorks.Reporting
                 AppendHtmlRow(sb, "Flow Regime", m.flowRegime ?? "-");
                 AppendHtmlRow(sb, "Assessment", m.assessment ?? "-");
                 AppendHtmlRow(sb, "Overall Rating", m.qualityRating ?? "-");
-                AppendHtmlRow(sb, "Quality Score", $"{m.qualityScore:P0}");
+                AppendHtmlRow(sb, "Quality Score", m.simulationMode == "RotatingMachinery" ? "N/A" : $"{m.qualityScore:P0}");
                 AppendHtmlRow(sb, "Suggestions", m.qualityTips ?? "-");
                 return sb.ToString();
             }
@@ -402,7 +389,7 @@ namespace FluidWorks.Reporting
             AppendHtmlRow(sb, "Flow Regime", m.flowRegime ?? "-");
             AppendHtmlRow(sb, "Assessment", m.assessment ?? "-");
             AppendHtmlRow(sb, "Quality Rating", m.qualityRating ?? "-");
-            AppendHtmlRow(sb, "Quality Score", $"{m.qualityScore:P0}");
+            AppendHtmlRow(sb, "Quality Score", m.simulationMode == "RotatingMachinery" ? "N/A" : $"{m.qualityScore:P0}");
             AppendHtmlRow(sb, "Suggestions", m.qualityTips ?? "-");
             return sb.ToString();
         }

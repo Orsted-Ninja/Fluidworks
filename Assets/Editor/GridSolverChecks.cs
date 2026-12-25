@@ -1,0 +1,229 @@
+using System;
+using UnityEngine;
+using UnityEngine.Rendering;
+using AeroFlow.Editor;
+
+// Run with -batchmode -executeMethod GridSolverChecks.Run -quit (GPU required).
+public static class GridSolverChecks
+{
+    public static void BuildVerifiedWindows()
+    {
+        Run();
+        BatchBuild.BuildWindows64();
+    }
+
+    public static void Run()
+    {
+        if (!SystemInfo.supportsComputeShaders || !SystemInfo.supportsAsyncGPUReadback)
+            throw new Exception("Compute shaders and asynchronous readback required.");
+        foreach (string path in new[] { "WindTunnel/NavierStokes3D", "PipeFlow/PipeFlow3D", "RotatingMachinery/RotatingMachinery3D" })
+        {
+            var shader = Resources.Load<ComputeShader>("Compute/" + path);
+            Check(shader, Vector3.one);
+            Check(shader, new Vector3(1, 2, 4));
+            Debug.Log("Grid checks passed for " + path);
+        }
+        CheckWindReset();
+        CheckPipeMask();
+        foreach (var shader in new[] { AeroFlow.Rendering.RuntimeShaderResolver.FindPressureShader(),
+                                       AeroFlow.Rendering.RuntimeShaderResolver.FindLineShader(),
+                                       AeroFlow.Rendering.RuntimeShaderResolver.FindSectionableShader() })
+            if (shader == null || UnityEditor.ShaderUtil.ShaderHasError(shader))
+                throw new Exception("Required visualization shader unavailable or has compilation errors.");
+        var report = ProjectValidation.Run();
+        foreach (var warning in report.Warnings) Debug.LogWarning(warning);
+        if (report.HasErrors) throw new Exception(string.Join("\n", report.Errors));
+        Debug.Log("Grid and project checks passed.");
+    }
+
+    // Build an open tube in memory. A padded box used to be classified as
+    // part of the bore, merging its two ports into one exterior opening.
+    static void CheckPipeMask()
+    {
+        const int sides = 48, nx = 64, ny = 32, nz = 32;
+        var tube = new GameObject("Tube check");
+        var mesh = new Mesh();
+        try
+        {
+            var vertices = new Vector3[2 * sides];
+            var triangles = new int[6 * sides];
+            for (int i = 0; i < sides; i++)
+            {
+                float angle = 2f * Mathf.PI * i / sides;
+                vertices[i] = new Vector3(-1.5f, 0.375f * Mathf.Cos(angle), 0.375f * Mathf.Sin(angle));
+                vertices[i + sides] = vertices[i] + 3f * Vector3.right;
+                int next = (i + 1) % sides;
+                int[] quad = { i, next, i + sides, i + sides, next, next + sides };
+                Array.Copy(quad, 0, triangles, 6 * i, 6);
+            }
+            mesh.vertices = vertices;
+            mesh.triangles = triangles;
+            tube.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var ports = AeroFlow.Sim3D.PipeFlow.MeshOpeningDetector.DetectOpenings(tube);
+            if (ports.Count != 2) throw new Exception("Expected two circular ports.");
+            var wall = new int[nx * ny * nz];
+            var ids = new int[wall.Length];
+            var domain = new Bounds(Vector3.zero, new Vector3(3f, 0.75f, 0.75f) * 1.15f);
+            for (int pass = 0; pass < 2; pass++)
+            {
+                ports.Reverse();
+                foreach (var port in ports) port.normal = pass == 0 ? Vector3.left : Vector3.right;
+                if (!ObstacleVoxelizer.BuildInvertedMask(tube.transform, domain, nx, ny, nz, wall, ids,
+                        ports, out int fluid, out int count) || count != 2 || fluid < 20000 || fluid > 39000)
+                    throw new Exception($"Unexpected bore size {fluid} or port count {count}.");
+                int center = nx / 2 + nx * (ny / 2 + ny * (nz / 2));
+                if (wall[center] != 0 || wall[0] != 1) throw new Exception("Bore or exterior misclassified.");
+                for (int i = 0; i < ids.Length; i++)
+                {
+                    if (ids[i] == 0) continue;
+                    float x = ((i % nx + 0.5f) / nx - 0.5f) * domain.size.x;
+                    if (wall[i] != 0 || Mathf.Abs(ports[ids[i] - 1].centroid.x - x) > 2 * domain.size.x / nx)
+                        throw new Exception("Opening ID no longer matches its assigned end.");
+                }
+            }
+            ports.RemoveAt(1);
+            if (ObstacleVoxelizer.BuildInvertedMask(tube.transform, domain, nx, ny, nz, wall, ids,
+                    ports, out _, out _)) throw new Exception("Accepted a missing port.");
+            Debug.Log("Pipe mask checks passed.");
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(tube);
+            UnityEngine.Object.DestroyImmediate(mesh);
+        }
+    }
+
+    static void CheckWindReset()
+    {
+        var root = new GameObject("Grid check");
+        try
+        {
+            var solver = root.AddComponent<NavierStokesGridSolver>();
+            solver.gridSizeX = 16;
+            solver.gridSizeY = 8;
+            solver.gridSizeZ = 12;
+            var settings = new WindTunnelSettings { inletVelocity = 0, turbulenceIntensity = 0 };
+            void Step() => solver.Step(settings, null, null, Vector3.zero, new Vector3(8, 2, 6),
+                Vector3.zero, Vector3.zero, null, Vector3.right, Vector3.up, false, default, 0.01f);
+            int completed = 0;
+            solver.OnSimulationCompleted += () => completed++;
+            Step();
+            AsyncGPUReadback.WaitAllRequests();
+            if (!solver.TryGetDiagnostics(out var result)) throw new Exception("Missing still-air snapshot");
+            Near(result.pressureDrop, 0);
+            Near(result.maxVelocity, 0);
+            Near(result.divergenceL1, 0);
+            Near(completed, 1);
+
+            // Equal cell counts with different strides must invalidate the old grid.
+            solver.gridSizeY = 12;
+            solver.gridSizeZ = 8;
+            settings.inletVelocity = 10;
+            Step();
+            AsyncGPUReadback.WaitAllRequests();
+            if (!solver.TryGetDiagnostics(out result) || !(result.maxVelocity > 0))
+                throw new Exception("Missing driven-flow snapshot");
+            Near(completed, 2);
+            solver.ResetGrid();
+            if (solver.TryGetDiagnostics(out _) || solver.TrySampleFlow(Vector3.zero, out _, out _))
+                throw new Exception("Reset exposed old data");
+        }
+        finally { UnityEngine.Object.DestroyImmediate(root); }
+    }
+
+    static void Near(float actual, float expected)
+    {
+        if (!(Mathf.Abs(actual - expected) < 1e-5f))
+            throw new Exception($"Expected {expected}, received {actual}");
+    }
+
+    static void Check(ComputeShader shader, Vector3 h)
+    {
+        const int n = 27, center = 13;
+        using var v = new ComputeBuffer(n, 12);
+        using var vt = new ComputeBuffer(n, 12);
+        using var p = new ComputeBuffer(n, 4);
+        using var pt = new ComputeBuffer(n, 4);
+        using var d = new ComputeBuffer(n, 4);
+        using var mask = new ComputeBuffer(n, 4);
+        mask.SetData(new int[n]);
+        var velocity = new Vector3[n];
+        var pressure = new float[n];
+        for (int i = 0; i < n; i++)
+        {
+            var pos = Vector3.Scale(h, new Vector3(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1));
+            velocity[i] = pos + Vector3.Scale(pos, pos);
+            pressure[i] = 2 + pos.sqrMagnitude;
+        }
+        v.SetData(velocity);
+        p.SetData(pressure);
+        foreach (var axis in "XYZ") shader.SetInt("gridSize" + axis, 3);
+        shader.SetInt("gridCount", n);
+        shader.SetVector("cellSize", h);
+        shader.SetFloat("deltaTime", 0.25f);
+        shader.SetFloat("viscosity", 0.5f);
+        int diff = shader.FindKernel("DiffuseVelocity");
+        int div = shader.FindKernel("ComputeDivergence");
+        int jac = shader.FindKernel("JacobiPressure");
+        if (shader.name == "PipeFlow3D")
+        {
+            foreach (int k in new[] { diff, div, jac }) shader.SetBuffer(k, "ObstacleMask", mask);
+            foreach (int k in new[] { div, jac }) shader.SetBuffer(k, "OpeningMask", mask);
+            shader.SetBuffer(jac, "OpeningTypes", mask);
+
+            // Zero-time advection must preserve every cell, including edge cells.
+            int advect = shader.FindKernel("AdvectVelocity");
+            foreach (var key in new[] { "ObstacleMask", "OpeningMask", "OpeningTypes" })
+                shader.SetBuffer(advect, key, mask);
+            shader.SetBuffer(advect, "GridVelocity", v);
+            shader.SetBuffer(advect, "GridVelocityTmp", vt);
+            shader.SetFloat("deltaTime", 0);
+            shader.SetVector("boundsCenter", Vector3.zero);
+            shader.SetVector("boundsSize", 3 * h);
+            shader.Dispatch(advect, 1, 1, 1);
+            var sampled = new Vector3[n];
+            vt.GetData(sampled);
+            for (int i = 0; i < n; i++)
+                for (int axis = 0; axis < 3; axis++) Near(sampled[i][axis], velocity[i][axis]);
+            shader.SetFloat("deltaTime", 0.25f);
+        }
+        shader.SetBuffer(diff, "GridVelocity", v);
+        shader.SetBuffer(diff, "GridVelocityTmp", vt);
+        shader.Dispatch(diff, 1, 1, 1);
+        vt.GetData(velocity);
+        for (int axis = 0; axis < 3; axis++) Near(velocity[center][axis], 0.25f);
+
+        shader.SetBuffer(div, "GridVelocity", v);
+        shader.SetBuffer(div, "GridPressure", p);
+        shader.SetBuffer(div, "GridDivergence", d);
+        shader.SetInt("preservePressure", 1);
+        shader.Dispatch(div, 1, 1, 1);
+        shader.SetInt("preservePressure", 0);
+        shader.SetBuffer(jac, "GridPressure", p);
+        shader.SetBuffer(jac, "GridPressureTmp", pt);
+        shader.SetBuffer(jac, "GridDivergence", d);
+        shader.Dispatch(jac, 1, 1, 1);
+        pt.GetData(pressure);
+        float weights = 1 / (h.x*h.x) + 1 / (h.y*h.y) + 1 / (h.z*h.z);
+        Near(pressure[center], 2 + 3 / (2 * weights));
+
+        int published = 0;
+        var batch = new GridDiagnosticsReadback();
+        for (int i = 1; i <= 3; i++)
+        {
+            batch.Request(vt, p, d, i, 0.25f, () => published++);
+            AsyncGPUReadback.WaitAllRequests();
+            Near(published, i);
+            Near(batch.Velocity[center].x, 0.25f);
+            Near(batch.Pressure[center], 8 * i);
+            Near(batch.Divergence[center], 3);
+        }
+        batch.Request(v, p, d, 1, 1, () => published++);
+        batch.Cancel();
+        AsyncGPUReadback.WaitAllRequests();
+        Near(published, 3);
+        shader.Dispatch(div, 1, 1, 1);
+        p.GetData(pressure);
+        Near(pressure[center], 0);
+    }
+}

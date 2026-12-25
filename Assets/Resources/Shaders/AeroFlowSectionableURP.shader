@@ -8,6 +8,7 @@ Shader "AeroFlow/SectionableURP"
     }
     SubShader
     {
+        PackageRequirements { "com.unity.render-pipelines.universal" }
         Tags { "RenderType"="Opaque" "RenderPipeline" = "UniversalPipeline" }
         LOD 100
         Cull Off
@@ -122,5 +123,5 @@ Shader "AeroFlow/SectionableURP"
             ENDHLSL
         }
     }
-    FallBack "Hidden/Universal Render Pipeline/FallbackError"
+    FallBack Off
 }

@@ -208,14 +208,7 @@ namespace AeroFlow.Visualization
             originalMaterials ??= targetRenderer.sharedMaterials;
             if (pressureMaterial == null)
             {
-                Shader shader = RuntimeShaderResolver.FindFirstSupported(
-                    "AeroFlow/VertexColorLitURP",
-                    "AeroFlow/VertexColorURP",
-                    "AeroFlow/VertexColorBuiltin",
-                    "AeroFlow/SectionableURP",
-                    "AeroFlow/SectionableBuiltin",
-                    "Universal Render Pipeline/Lit",
-                    "Standard");
+                Shader shader = RuntimeShaderResolver.FindPressureShader();
                 if (shader != null)
                 {
                     pressureMaterial = new Material(shader) { name = "InternalSurfaceHeatmap" };

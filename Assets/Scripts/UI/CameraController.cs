@@ -28,6 +28,23 @@ namespace AeroFlow.UI
         private float currentX = 45f;
         private float currentY = 30f;
         private Vector3 targetPos;
+        public UnityEngine.UIElements.VisualElement Workspace { get; set; }
+        private Camera viewCamera;
+
+        // The 3D camera covers the whole window, but the usable center moves
+        // when sidebars or the console are resized. Keep the orbit pivot on the model.
+        private Vector3 ViewOffset(Quaternion rotation)
+        {
+            if (Workspace?.panel == null || viewCamera == null || viewCamera.orthographic)
+                return Vector3.zero;
+            Rect screen = Workspace.panel.visualTree.worldBound;
+            Rect view = Workspace.worldBound;
+            if (screen.width <= 0 || screen.height <= 0 || view.width <= 0 || view.height <= 0)
+                return Vector3.zero;
+            float height = 2f * distance * Mathf.Tan(viewCamera.fieldOfView * Mathf.Deg2Rad * 0.5f);
+            return rotation * new Vector3((screen.center.x - view.center.x) / screen.width * height * viewCamera.aspect,
+                (view.center.y - screen.center.y) / screen.height * height, 0);
+        }
         private Vector3 lastMousePosition;
         private bool lastMousePositionValid;
         private float navigationSpeed = 12f;
@@ -36,6 +53,7 @@ namespace AeroFlow.UI
 
         private void Start()
         {
+            viewCamera = GetComponent<Camera>();
             if (target == null)
             {
                 GameObject go = new GameObject("CameraTarget");
@@ -160,14 +178,15 @@ namespace AeroFlow.UI
 
             // Use damped follow instead of frame-rate-sensitive lerp so movement remains
             // stable when the simulation stalls for a frame.
-            targetPos.y = Mathf.Max(targetPos.y, 0.2f);
+
             target.position = Vector3.SmoothDamp(target.position, targetPos, ref targetVelocity, targetSmoothTime, Mathf.Infinity, dt);
             Quaternion rotation = Quaternion.Euler(currentY, currentX, 0);
             Vector3 desiredCameraPos = target.position + rotation * new Vector3(0, 0, -distance);
-            desiredCameraPos.y = Mathf.Max(desiredCameraPos.y, 0.4f);
+            Vector3 offset = ViewOffset(rotation);
+            desiredCameraPos += offset;
             transform.position = Vector3.SmoothDamp(transform.position, desiredCameraPos, ref cameraVelocity, cameraSmoothTime, Mathf.Infinity, dt);
             transform.rotation = Quaternion.Slerp(transform.rotation, rotation, 1f - Mathf.Exp(-cameraFollowSharpness * dt));
-            transform.LookAt(target.position);
+            transform.LookAt(target.position + offset);
         }
 
         private Vector2 GetMouseDelta()
@@ -328,7 +347,10 @@ namespace AeroFlow.UI
             if (cam == null) cam = Camera.main;
             float fov = cam != null ? cam.fieldOfView : 60f;
             float dist = radius / Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad);
-            distance = Mathf.Clamp(dist * padding, minDistance, maxDistance);
+            // Keep some visible space upstream and downstream of the model.
+            distance = Mathf.Clamp(dist * padding * 1.45f, minDistance, maxDistance);
+            Quaternion rotation = Quaternion.Euler(currentY, currentX, 0);
+            transform.SetPositionAndRotation(targetPos + ViewOffset(rotation) - rotation * Vector3.forward * distance, rotation);
         }
 
         public static void SnapCameraToView(Camera cam, string viewName)

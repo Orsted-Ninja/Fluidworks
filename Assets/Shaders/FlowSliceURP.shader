@@ -8,6 +8,7 @@ Shader "AeroFlow/FlowSliceURP"
 
     SubShader
     {
+        PackageRequirements { "com.unity.render-pipelines.universal" }
         Tags
         {
             "RenderPipeline" = "UniversalPipeline"

@@ -1,63 +1,33 @@
-# Building the Project (Unity 6000.3.1f1, URP, Windows)
+# Building FluidWorks for Windows
 
-## Requirements
-- Unity `6000.3.1f1` (Unity Hub recommended)
-- Windows 10/11
-- GPU with compute shader support (RTX 3050 or better recommended)
-- Optional for MP4 export: `ffmpeg.exe` at `Assets/StreamingAssets/Tools/ffmpeg.exe`
+Use Unity `6000.3.1f1` (revision `37142da19a94`) with Windows x86-64 support. The project uses the Built-in Render Pipeline. Leave the render pipeline asset unassigned. Optional Universal Render Pipeline shader passes are guarded by their package requirement.
 
-## Open the Project
-1. Open Unity Hub.
-2. Click `Add` and select the project folder: `C:\Users\Beena C S\Downloads\Aeroflow (1)\Aeroflow`.
-3. Ensure Unity opens with version `6000.3.1f1`.
+## Open and verify
 
-## URP Setup (if not already configured)
-1. Go to `Edit > Project Settings > Graphics`.
-2. Ensure the Scriptable Render Pipeline Asset is set to URP.
-3. If missing, create a URP pipeline asset and assign it.
+1. In Unity Hub, add the repository root containing `Assets`, `Packages` and `ProjectSettings`.
+2. Select the editor version above. On the development workstation the editor is at `UnityEditor/Editor/Unity.exe` under the repository root on F:. The editor installation is local and separate from the tracked project.
+3. Run the [GPU and scene checks](../Docs/GridSolverVerification.md) with a GPU that supports compute shaders and asynchronous readback.
 
-## Build Settings
-1. Open `File > Build Settings`.
-2. Platform: `Windows, Mac, Linux`.
-3. Target Platform: `Windows`.
-4. Architecture: `x86_64`.
-5. Add scenes in this order:
-   - `Assets/Scenes/SampleScene.unity`
-   - `Assets/Scenes/Wind Tunnel (3D).unity`
-   - `Assets/Scenes/Test C (3D).unity`
-6. Click `Player Settings`:
-   - `Resolution and Presentation`:
-     - Set a default resolution (e.g., 1920x1080).
-   - `Other Settings`:
-     - `Scripting Backend`: IL2CPP (recommended)
-     - `Api Compatibility Level`: .NET Standard 2.1
+## Windows player
 
-## Build
-1. Click `Build`.
-2. Choose an output folder (e.g., `Builds\AeroFlow`).
-3. Wait for build completion.
+Use the enabled scenes in `ProjectSettings/EditorBuildSettings.asset` in their saved order. The entry scene is `Assets/Scenes/SampleScene.unity`. Leave the existing scripting backend and graphics settings in place when comparing builds.
 
-## Batch Build
-Run this from PowerShell to produce a Windows player without opening the editor UI:
+For an unattended Windows build, close the project in Unity and run PowerShell from the repository root. Adjust the editor path for other installations and choose an empty output folder.
 
 ```powershell
-& 'C:\Program Files\Unity\Hub\Editor\6000.3.1f1\Editor\Unity.exe' `
-  -batchmode -nographics -quit `
-  -projectPath 'C:\Users\Beena C S\Downloads\Aeroflow (1)\Aeroflow' `
-  -executeMethod AeroFlow.Editor.BatchBuild.BuildWindows64 `
-  -buildOutput 'C:\Users\Beena C S\Downloads\Aeroflow (1)\Aeroflow\Builds\BatchBuild\Aeroflow.exe'
+$editor = Join-Path $PWD 'UnityEditor/Editor/Unity.exe'
+$output = Join-Path $PWD 'Builds/LocalReview/FluidWorks.exe'
+$arguments = "-batchmode -quit -force-d3d11 -projectPath `"$PWD`" -executeMethod AeroFlow.Editor.BatchBuild.BuildWindows64 -buildOutput `"$output`" -logFile `"$PWD/Logs/WindowsBuild.log`""
+$process = Start-Process -FilePath $editor -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait
+if ($process.ExitCode -ne 0) { throw "See Logs/WindowsBuild.log" }
 ```
 
-The build summary is written to `Builds\BatchBuild\build-summary.txt`.
-The batch build now runs an editor validation pass first. If required scenes/assets are missing, wind-tunnel defaults are invalid, or UI text assets contain corrupted encoding markers, the build stops early and the validation results are written to the same summary file.
-The current verified batch build summary was regenerated on `2026-03-07 10:09:07` and succeeded with only the Unity Cloud native-symbol upload warning.
+The build script validates assets, scenes and UI text before building. Review `build-summary.txt` beside the executable. Keep the player files and data directory together.
 
-## Post-Build Check
-- Ensure `ffmpeg.exe` is present at:
-  - `Builds\AeroFlow\AeroFlow_Data\StreamingAssets\Tools\ffmpeg.exe`
-- If missing, copy from your project:
-  - `Assets/StreamingAssets/Tools/ffmpeg.exe`
-- For wind-tunnel smoke testing in the Editor:
+## Post-build checks
+
+- For MP4 export, check that `FluidWorks_Data/StreamingAssets/Tools/ffmpeg.exe` was copied from `Assets/StreamingAssets/Tools/ffmpeg.exe`.
+- Follow the [wind tunnel QA checklist](../Docs/WindTunnel-QA-Checklist.md) for model and visualization checks.
   - `Streamlines` should show focused lines around the body and not fill the whole tunnel when no model is loaded.
   - `Velocity` should show streamlines plus transparent slice planes, including a wake cut plane downstream of the model.
   - `Pressure` should show the model surface contour plus a transparent pressure slice, with no particle fog by default.

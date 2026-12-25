@@ -80,7 +80,7 @@ namespace AeroFlow.Rendering
         {
             return IsScriptableRenderPipelineActive()
                 ? FindFirstSupported("Universal Render Pipeline/Unlit", "Universal Render Pipeline/Particles/Unlit", "Unlit/Color")
-                : FindFirstSupported("Unlit/Color", "Sprites/Default", "Particles/Standard Unlit", "Universal Render Pipeline/Unlit");
+                : FindFirstSupported("Sprites/Default", "Unlit/Color", "Particles/Standard Unlit", "Universal Render Pipeline/Unlit");
         }
 
         public static Shader FindSectionableShader()

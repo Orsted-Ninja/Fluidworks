@@ -46,12 +46,14 @@ namespace AeroFlow.Managers
         public float pipeFrictionFactor;
         public float pipeHeadLoss;
         public float pipeFlowRate;
+        public float pipeOutletFlowRate;
         public float pipePressureGradient;
         public float pipeReynolds;
 
         // Rotating machinery metrics
         public float machineryTorque;
         public float machineryPower;
+        public bool machineryEfficiencyValid;
         public float machineryEfficiency;
         public float machineryAngularVelocity;
         public float machineryMeanSwirl;

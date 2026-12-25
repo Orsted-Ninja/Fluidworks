@@ -36,7 +36,7 @@
                     <ui:VisualElement class="ribbon-section-row">
                         <ui:Button name="template-external-aero-button" text="External Aero" tooltip="Wind tunnel for cars, bikes, airfoils" />
                         <ui:Button name="template-internal-flow-button" text="Internal Flow" tooltip="Pipe and duct flow analysis" />
-                        <ui:Button name="template-rotating-machinery-button" text="Rotatory Mode" tooltip="Windmills, fans, propellers, turbines" />
+                        <ui:Button name="template-rotating-machinery-button" text="Rotating Machinery" tooltip="Windmills, fans, propellers, turbines" />
                         <ui:Button name="template-free-surface-button" text="Free-Surface Flow" tooltip="Dam break, sloshing, wave impact" />
                     </ui:VisualElement>
                 </ui:VisualElement>

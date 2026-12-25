@@ -18,7 +18,7 @@ using UnityEngine.Video;
 
 namespace AeroFlow.UI
 {
-    public class MainScreenController : MonoBehaviour
+    public partial class MainScreenController : MonoBehaviour
     {
         private ProjectTreeController _projectTreeController;
         private PropertiesPanelController _propertiesPanelController;
@@ -85,6 +85,11 @@ namespace AeroFlow.UI
 
         // Status bar labels
         private Label _statusModeLabel;
+        private Label _flowGuide;
+        private VisualElement _workspace;
+        private PipeFlowSimulation3D _guidePipe;
+        private RotatingMachinerySimulation3D _guideRotor;
+        private WindTunnelSimulation3D _guideWind;
         private Label _statusFpsLabel;
         private string _activePanelKey = "boundary";
 
@@ -177,6 +182,7 @@ namespace AeroFlow.UI
                 var btnBackToActions = root.Q<Button>("home-btn-back-actions");
                 btnBackToActions?.RegisterCallback<ClickEvent>(evt => ShowProjectActions());
 
+                BindExampleStudies(root);
                 var btnNewProj = root.Q<Button>("home-btn-new-project");
                 var btnOpenProj = root.Q<Button>("home-btn-open-project");
                 var btnImportFile = root.Q<Button>("home-btn-import-file");
@@ -275,6 +281,8 @@ namespace AeroFlow.UI
 
             // Status bar
             _statusModeLabel = root.Q<Label>("status-mode-label");
+            _workspace = root.Q<VisualElement>("viewport");
+            _flowGuide = root.Q<Label>("flow-guide");
             _statusFpsLabel = root.Q<Label>("status-fps-label");
 
             if (_loadGeometryBtn != null && modelLoader != null)
@@ -299,7 +307,9 @@ namespace AeroFlow.UI
 
             _propertiesPanelController.SetActiveView("windtunnel");
             _activePanelKey = "windtunnel";
-            _propertiesPanelController.BindWindTunnelControls();
+            // The additive scene normally binds controls once its simulation exists.
+            if (FindAnyObjectByType<WindTunnelSimulation3D>() != null)
+                _propertiesPanelController.BindWindTunnelControls();
             // Home button is now handled via RibbonController.OnHomeClicked
 
             if (_ribbonController != null)
@@ -337,8 +347,29 @@ namespace AeroFlow.UI
             ApplyHudVisibility();
         }
 
+        private void UpdateFlowGuide()
+        {
+            if (_flowGuide == null || _hudHidden) return;
+            string mode = null;
+            bool pipe = _guidePipe != null && _guidePipe.isActiveAndEnabled;
+            if (pipe) mode = _guidePipe.settings.visualizationMode;
+            else if (_guideRotor != null && _guideRotor.isActiveAndEnabled) mode = _guideRotor.settings.visualizationMode;
+            else if (_guideWind != null && _guideWind.isActiveAndEnabled) mode = _guideWind.settings.visualizationMode;
+
+            string hint = "F  Focus model     Z  Hide panels";
+            if (pipe && !_guidePipe.HasValidBoundaryAssignments())
+                hint = "Boundary Conditions   >   Detect Openings   >   Assign inlet and outlet";
+            else if (pipe && _guidePipe.PipeMaskFailed)
+                hint = "No connected passage found. Check openings, mesh gaps and grid resolution.";
+            else if (mode != null && mode.IndexOf("Streamline", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                hint = (pipe ? "X-ray   |   " : "") + "Mean speed   <color=#55caff>Slow</color>  to  <color=#ff946d>Fast</color>     Pulse shows direction     F  Focus";
+            if (_flowGuide.text != hint) _flowGuide.text = hint;
+        }
+
         private void Update()
         {
+            UpdateFlowGuide();
+            RefreshStudyReadout();
             if (!UIFocusUtility.IsTextInputFocused())
             {
                 if (Input.GetKeyDown(KeyCode.Z)) ToggleHudVisibility();
@@ -414,14 +445,43 @@ namespace AeroFlow.UI
             EnsureRecommendedSceneLoaded(def.recommendedScene);
         }
 
+        internal void PrepareWindProject()
+        {
+            if (_currentTemplateId == WorkflowTemplateCatalog.ExternalAero) return;
+            _currentTemplateId = WorkflowTemplateCatalog.ExternalAero;
+            LoadWindTunnel();
+        }
+
+        internal void RefreshWindProject(string mode)
+        {
+            ApplyVisualizationMode(mode);
+            _propertiesPanelController?.BindWindTunnelControls();
+        }
+
         public void OnRuntimeModelLoaded()
         {
+            _exampleModel = null;
             PauseSimulation();
             _ribbonController?.SetPlaybackState(true);
 
             // For pipe flow and machinery modes, bind their own controls
             if (_currentTemplateId == WorkflowTemplateCatalog.InternalFlow)
             {
+                var pipeSimulation = FindAnyObjectByType<PipeFlowSimulation3D>();
+                if (pipeSimulation != null) pipeSimulation.ResetForModelChange();
+                var boundaryManager = FindAnyObjectByType<BoundaryConditionManager>();
+                if (boundaryManager != null)
+                {
+                    boundaryManager.ClearForModelChange();
+                    boundaryManager.DetectOpenings();
+                    if (pipeSimulation != null)
+                    {
+                        pipeSimulation.boundaryManager = boundaryManager;
+                        pipeSimulation.InvalidateBoundaryState();
+                    }
+                }
+                if (_cameraController != null && RuntimeModelLookup.TryGetRenderableBounds(out var pipeBounds))
+                    _cameraController.FrameBounds(pipeBounds, 1.1f);
                 _propertiesPanelController?.SetActiveView("pipeflow");
                 _propertiesPanelController?.BindPipeFlowControls(true);
                 _activePanelKey = "pipeflow";
@@ -430,6 +490,10 @@ namespace AeroFlow.UI
 
             if (_currentTemplateId == WorkflowTemplateCatalog.RotatingMachinery)
             {
+                var machinerySimulation = FindAnyObjectByType<RotatingMachinerySimulation3D>();
+                if (machinerySimulation != null) machinerySimulation.ResetForModelChange();
+                if (_cameraController != null && RuntimeModelLookup.TryGetRenderableBounds(out var machineryBounds))
+                    _cameraController.FrameBounds(machineryBounds, 1.1f);
                 _propertiesPanelController?.SetActiveView("machinery");
                 _propertiesPanelController?.BindRotatingMachineryControls();
                 _activePanelKey = "machinery";
@@ -448,6 +512,10 @@ namespace AeroFlow.UI
             {
                 return;
             }
+
+            wind.ResetSimulation();
+            if (_cameraController != null && RuntimeModelLookup.TryGetRenderableBounds(out var windBounds))
+                _cameraController.FrameBounds(windBounds, 1.15f);
 
             switch (_currentTemplateId)
             {
@@ -761,6 +829,8 @@ namespace AeroFlow.UI
                     if (toggleBtn != null) toggleBtn.text = _consoleExpanded ? "-" : "+";
                 }
             }
+            var inputRow = _console?.Q<VisualElement>("console-input-row");
+            if (inputRow != null) inputRow.style.display = showConsole && _consoleExpanded ? DisplayStyle.Flex : DisplayStyle.None;
             if (_consoleResizer != null) _consoleResizer.style.display = showConsole ? DisplayStyle.Flex : DisplayStyle.None;
             if (_consoleScrollArea != null) _consoleScrollArea.style.display = showConsole && _consoleExpanded ? DisplayStyle.Flex : DisplayStyle.None;
 
@@ -772,6 +842,7 @@ namespace AeroFlow.UI
 
         private void CreateNewProject()
         {
+            if (_examples != null) _examples.style.display = DisplayStyle.None;
             if (_homeGroupProjectActions != null) _homeGroupProjectActions.style.display = DisplayStyle.None;
             if (_homeGroupSimulationTemplates != null) _homeGroupSimulationTemplates.style.display = DisplayStyle.Flex;
         }
@@ -797,6 +868,7 @@ namespace AeroFlow.UI
 
         private void ShowProjectActions()
         {
+            if (_examples != null) _examples.style.display = DisplayStyle.Flex;
             if (_homeGroupProjectActions != null) _homeGroupProjectActions.style.display = DisplayStyle.Flex;
             if (_homeGroupSimulationTemplates != null) _homeGroupSimulationTemplates.style.display = DisplayStyle.None;
             
@@ -897,6 +969,15 @@ namespace AeroFlow.UI
             if (loader != null && loader.CurrentDescriptor != null)
             {
                 activeModelPath = loader.CurrentDescriptor.visualModelPath;
+                data.geometry.userScale = loader.GetModelScale();
+            }
+            var wind = FindAnyObjectByType<WindTunnelSimulation3D>();
+            if (wind != null && wind.isActiveAndEnabled)
+            {
+                data.solver.solverType = "WindTunnel";
+                data.solver.rawSolverOnly = wind.useRawSolverDataOnly;
+                // SaveRoutine yields while producing the preview. Freeze inputs now.
+                data.solver.windSettings = JsonUtility.FromJson<WindTunnelSettings>(JsonUtility.ToJson(wind.settings));
             }
             _saveManager.SaveProject(path, data, activeModelPath);
         }
@@ -1109,7 +1190,7 @@ namespace AeroFlow.UI
                 }
 
                 // Frame camera closer to model or tunnel volume.
-                var camController = FindAnyObjectByType<CameraController>();
+                var camController = _cameraController;
                 if (camController != null)
                 {
                     Bounds b = new Bounds(Vector3.zero, Vector3.one);
@@ -1205,7 +1286,7 @@ namespace AeroFlow.UI
                 }
             }
 
-            bool showSceneFloor = _currentTemplateId != WorkflowTemplateCatalog.RotatingMachinery;
+            bool showSceneFloor = windMode || _currentTemplateId == WorkflowTemplateCatalog.FreeSurface;
             SetSharedSceneFloorVisible(showSceneFloor);
 
             var pipeSim = FindAnyObjectByType<PipeFlowSimulation3D>();
@@ -1220,16 +1301,19 @@ namespace AeroFlow.UI
                 machSim.enabled = _currentTemplateId == WorkflowTemplateCatalog.RotatingMachinery;
             }
 
+            _guideWind = windSim;
+            _guidePipe = pipeSim;
+            _guideRotor = machSim;
             var internalFlowRenderer = FindAnyObjectByType<InternalAeroRevamp>();
             if (internalFlowRenderer != null)
             {
-                internalFlowRenderer.enabled = !windMode;
+                internalFlowRenderer.enabled = _currentTemplateId == WorkflowTemplateCatalog.InternalFlow;
             }
 
             var legacyInternalFlowRenderer = FindAnyObjectByType<InternalFlowFieldRenderer>();
             if (legacyInternalFlowRenderer != null)
             {
-                legacyInternalFlowRenderer.enabled = !windMode;
+                legacyInternalFlowRenderer.enabled = _currentTemplateId == WorkflowTemplateCatalog.RotatingMachinery;
             }
         }
 
@@ -1564,6 +1648,7 @@ namespace AeroFlow.UI
                 {
                     _cameraController = _activeCamera.gameObject.AddComponent<CameraController>();
                 }
+                _cameraController.Workspace = _workspace;
             }
         }
 
@@ -1989,7 +2074,7 @@ namespace AeroFlow.UI
             {
                 SetLabel(_dragLabel, $"Torque (Nm): {m.machineryTorque:F2}");
                 SetLabel(_liftLabel, $"Power (W): {m.machineryPower:F1}");
-                SetLabel(_sideForceLabel, $"Efficiency: {m.machineryEfficiency:P1}");
+                SetLabel(_sideForceLabel, m.machineryEfficiencyValid ? $"Efficiency: {m.machineryEfficiency:P1}" : "Efficiency: N/A");
                 SetLabel(_reynoldsLabel, $"Machine Re: {m.reynolds:E2}");
                 SetLabel(_pressureLabel, $"Angular Velocity (rad/s): {m.machineryAngularVelocity:F2}");
                 SetLabel(_referenceAreaLabel, $"Tip-Speed Ratio: {m.machineryTipSpeedRatio:F2}");
@@ -2006,7 +2091,7 @@ namespace AeroFlow.UI
                 SetLabel(_regimeLabel, $"Flow Regime: {m.flowRegime}");
                 SetLabel(_assessmentLabel, $"Assessment: {m.assessment}");
                 SetLabel(_qualityLabel, $"Overall Rating: {m.qualityRating}");
-                SetLabel(_scoreLabel, $"Quality Score: {m.qualityScore:P0}");
+                SetLabel(_scoreLabel, "Quality Score: N/A");
                 SetLabel(_tipsLabel, $"Suggestions: {m.qualityTips}");
 
                 SetLabel(_navierState, $"MRF Solver: {(m.navierValid ? "Active" : "Waiting")}");

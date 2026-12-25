@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-static class ObstacleVoxelizer
+public static class ObstacleVoxelizer
 {
     private static readonly List<MeshFilter> MeshFilterCache = new List<MeshFilter>(128);
     private static readonly List<SkinnedMeshRenderer> SkinnedRendererCache = new List<SkinnedMeshRenderer>(32);
@@ -81,7 +81,7 @@ static class ObstacleVoxelizer
     /// <summary>
     /// Builds an inverted mask for internal flow: cells OUTSIDE the mesh = wall (1),
     /// cells INSIDE the mesh = fluid (0). Pipe openings (interior cells touching
-    /// domain boundaries) are detected and returned via openingMask.
+    /// temporary port caps) are detected and returned via openingMask.
     /// openingMask values: 0 = not opening, positive = opening group ID.
     /// </summary>
     public static bool BuildInvertedMask(
@@ -119,41 +119,52 @@ static class ObstacleVoxelizer
         bool wroteShell = false;
         if (obstacleRoot != null)
         {
-            wroteShell = RasterizeMeshShells(obstacleRoot, domainBounds, sizeX, sizeY, sizeZ, shellRadiusSq, mask);
+            wroteShell = RasterizeMeshShells(obstacleRoot, domainBounds, sizeX, sizeY, sizeZ, shellRadiusSq, mask, preserveShell: true);
         }
         if (!wroteShell) return false;
 
-        // Step 2: Seed-based flood-fill to find Interior fluid cells
-        // We use the openings as seeds, projected slightly inside the domain
-        bool[] inside = new bool[mask.Length];
-        FloodQueue.Clear();
+        // Close each circular port before flooding the padded exterior. The
+        // detector's normal may point either way, so never seed from its sign.
+        if (openings == null || openings.Count < 2 || openings.Count > 16 ||
+            openingMask == null || openingMask.Length != mask.Length) return false;
 
+        var cap = new int[mask.Length];
+        var min = domainBounds.min;
+        for (int j = 0; j < openings.Count; j++)
+        {
+            var port = openings[j];
+            if (port == null || port.radius <= 0 || port.normal.sqrMagnitude < 1e-8f) return false;
+            Vector3 n = port.normal.normalized;
+            float thickness = 0.501f * Vector3.Dot(cellSize,
+                new Vector3(Mathf.Abs(n.x), Mathf.Abs(n.y), Mathf.Abs(n.z)));
+            float radius = port.radius + cellSize.magnitude * 0.5f;
+            for (int idx = 0; idx < mask.Length; idx++)
+            {
+                if (mask[idx] != 0) continue;
+                Vector3 delta = min + Vector3.Scale(cellSize, new Vector3(
+                    idx % sizeX + 0.5f, idx / sizeX % sizeY + 0.5f, idx / (sizeX * sizeY) + 0.5f)) - port.centroid;
+                float axial = Vector3.Dot(delta, n);
+                if (Mathf.Abs(axial) > thickness || delta.sqrMagnitude - axial * axial > radius * radius) continue;
+                if (cap[idx] != 0) return false;
+                cap[idx] = j + 1;
+            }
+        }
+
+        FloodQueue.Clear();
         void EnqueueIfFluid(int x, int y, int z)
         {
             if (x < 0 || x >= sizeX || y < 0 || y >= sizeY || z < 0 || z >= sizeZ) return;
             int idx = Flatten(x, y, z, sizeX, sizeY);
-            if (mask[idx] != 0 || inside[idx]) return;
-            inside[idx] = true;
+            if (mask[idx] != 0 || cap[idx] != 0) return;
+            mask[idx] = 1;
             FloodQueue.Enqueue(idx);
         }
 
-        if (openings != null && openings.Count > 0)
-        {
-            foreach (var op in openings)
-            {
-                // Move centroid slightly 'inside' along the inverse normal
-                Vector3 seedWorld = op.centroid - op.normal * cellSize.magnitude * 1.1f;
-                int sx = WorldToGrid(seedWorld.x, domainBounds.min.x, domainBounds.size.x, sizeX);
-                int sy = WorldToGrid(seedWorld.y, domainBounds.min.y, domainBounds.size.y, sizeY);
-                int sz = WorldToGrid(seedWorld.z, domainBounds.min.z, domainBounds.size.z, sizeZ);
-                EnqueueIfFluid(sx, sy, sz);
-            }
-        }
-        else
-        {
-            // Fallback: seed from domain center
-            EnqueueIfFluid(sizeX / 2, sizeY / 2, sizeZ / 2);
-        }
+        for (int z = 0; z < sizeZ; z++)
+        for (int y = 0; y < sizeY; y++)
+        for (int x = 0; x < sizeX; x++)
+            if (x == 0 || x == sizeX - 1 || y == 0 || y == sizeY - 1 || z == 0 || z == sizeZ - 1)
+                EnqueueIfFluid(x, y, z);
 
         while (FloodQueue.Count > 0)
         {
@@ -171,67 +182,48 @@ static class ObstacleVoxelizer
             EnqueueIfFluid(x, y, z + 1);
         }
 
-        // Step 3: Finalize mask — everything NOT 'inside' is wall (1)
+        // Retain only the connected bore touching port 1. Every other
+        // assigned opening must be reachable through fluid, never through a wall.
+        int[] offsets = { -1, 1, -sizeX, sizeX, -sizeX * sizeY, sizeX * sizeY };
+        int seed = -1;
         for (int i = 0; i < mask.Length; i++)
         {
-            bool isFluid = inside[i];
-            mask[i] = isFluid ? 0 : 1;
-            if (isFluid) fluidCellCount++;
-        }
-
-        // Step 4: Detect openings — interior cells on domain boundary faces
-        if (openingMask != null && openingMask.Length == mask.Length)
-        {
-            int currentOpeningId = 0;
-            bool[] visited = new bool[mask.Length];
-
-            for (int i = 0; i < mask.Length; i++)
+            if (cap[i] != 0) mask[i] = 1;
+            if (mask[i] != 0) continue;
+            foreach (int step in offsets)
             {
-                if (mask[i] != 0 || visited[i]) continue;
-                int x = i % sizeX;
-                int yz = i / sizeX;
-                int y = yz % sizeY;
-                int z = yz / sizeY;
-
-                bool onBound = (x <= 1 || x >= sizeX - 2 || y <= 1 || y >= sizeY - 2 || z <= 1 || z >= sizeZ - 2);
-                if (!onBound) continue;
-
-                // Start a new opening group via flood fill on boundary-connected fluid cells
-                currentOpeningId++;
-                FloodQueue.Clear();
-                visited[i] = true;
-                FloodQueue.Enqueue(i);
-                openingMask[i] = currentOpeningId;
-
-                while (FloodQueue.Count > 0)
-                {
-                    int ci = FloodQueue.Dequeue();
-                    int cx = ci % sizeX;
-                    int cyz = ci / sizeX;
-                    int cy = cyz % sizeY;
-                    int cz = cyz / sizeY;
-
-                    int[] dx = { -1, 1, 0, 0, 0, 0 };
-                    int[] dy = { 0, 0, -1, 1, 0, 0 };
-                    int[] dz = { 0, 0, 0, 0, -1, 1 };
-                    for (int d = 0; d < 6; d++)
-                    {
-                        int nx = cx + dx[d], ny = cy + dy[d], nz = cz + dz[d];
-                        if (nx < 0 || nx >= sizeX || ny < 0 || ny >= sizeY || nz < 0 || nz >= sizeZ) continue;
-                        int ni = Flatten(nx, ny, nz, sizeX, sizeY);
-                        if (visited[ni] || mask[ni] != 0) continue;
-                        bool nOnBound = (nx <= 1 || nx >= sizeX - 2 || ny <= 1 || ny >= sizeY - 2 || nz <= 1 || nz >= sizeZ - 2);
-                        if (!nOnBound) continue;
-                        visited[ni] = true;
-                        openingMask[ni] = currentOpeningId;
-                        FloodQueue.Enqueue(ni);
-                    }
-                }
+                int id = cap[i + step];
+                if (id == 0) continue;
+                if (openingMask[i] != 0 && openingMask[i] != id) return false;
+                openingMask[i] = id;
+                if (id == 1) seed = i;
             }
-            openingCount = currentOpeningId;
         }
 
-        return fluidCellCount > 0;
+        if (seed < 0) return false;
+        bool[] seen = new bool[openings.Count + 1];
+        mask[seed] = 2;
+        FloodQueue.Enqueue(seed);
+        while (FloodQueue.Count > 0)
+        {
+            int i = FloodQueue.Dequeue();
+            fluidCellCount++;
+            int id = openingMask[i];
+            if (id > 0 && !seen[id]) { seen[id] = true; openingCount++; }
+            foreach (int step in offsets)
+            {
+                int next = i + step;
+                if (mask[next] != 0) continue;
+                mask[next] = 2;
+                FloodQueue.Enqueue(next);
+            }
+        }
+        for (int i = 0; i < mask.Length; i++)
+        {
+            mask[i] = mask[i] == 2 ? 0 : 1;
+            if (mask[i] != 0) openingMask[i] = 0;
+        }
+        return openingCount == openings.Count;
     }
 
     private static bool RasterizeMeshShells(
@@ -241,7 +233,8 @@ static class ObstacleVoxelizer
         int sizeY,
         int sizeZ,
         float shellRadiusSq,
-        int[] mask)
+        int[] mask,
+        bool preserveShell = false)
     {
         bool wroteShell = false;
 
@@ -260,7 +253,7 @@ static class ObstacleVoxelizer
                 sizeY,
                 sizeZ,
                 shellRadiusSq,
-                mask);
+                mask, preserveShell);
         }
 
         SkinnedRendererCache.Clear();
@@ -280,7 +273,7 @@ static class ObstacleVoxelizer
                 sizeY,
                 sizeZ,
                 shellRadiusSq,
-                mask);
+                mask, preserveShell);
             Object.Destroy(bakedMesh);
         }
 
@@ -295,7 +288,8 @@ static class ObstacleVoxelizer
         int sizeY,
         int sizeZ,
         float shellRadiusSq,
-        int[] mask)
+        int[] mask,
+        bool preserveShell = false)
     {
         Vector3[] vertices = mesh.vertices;
         if (vertices == null || vertices.Length == 0)
@@ -318,7 +312,8 @@ static class ObstacleVoxelizer
             return false;
         }
 
-        int stride = Mathf.Max(1, triangleCount / 50000);
+        // Skipping triangles opens holes through which the exterior flood can leak.
+        int stride = preserveShell ? 1 : Mathf.Max(1, triangleCount / 50000);
         for (int subMesh = 0; subMesh < mesh.subMeshCount; subMesh++)
         {
             if (mesh.GetTopology(subMesh) != MeshTopology.Triangles)

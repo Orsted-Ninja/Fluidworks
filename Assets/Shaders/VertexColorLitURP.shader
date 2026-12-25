@@ -2,6 +2,7 @@ Shader "AeroFlow/VertexColorLitURP"
 {
     SubShader
     {
+        PackageRequirements { "com.unity.render-pipelines.universal" }
         Tags { "RenderPipeline"="UniversalPipeline" "Queue"="Geometry" "RenderType"="Opaque" }
 
         Pass

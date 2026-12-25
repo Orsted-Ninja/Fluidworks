@@ -40,6 +40,7 @@ namespace AeroFlow.Sim3D.PipeFlow
         public float wallShear;
         public float divergenceL1;
         public float flowRate;
+        public float outletFlowRate;
         public int fluidCellCount;
         public int openingCount;
         public float pipeReynolds;
@@ -63,15 +64,14 @@ namespace AeroFlow.Sim3D.PipeFlow
         [Header("Solver Quality")]
         [Range(1, 12)] public int diffusionIterations = 3;
         [Range(4, 80)] public int pressureIterations = 24;
-        [Range(0f, 0.05f)] public float velocityDamping = 0.002f;
-        [Range(0f, 3f)]    public float vorticityConfinement = 0.4f;
+        [Range(0f, 0.05f)] public float velocityDamping = 0f;
+        [Range(0f, 3f)]    public float vorticityConfinement = 0f;
 
         [Header("Flow Alignment")]
         public WindTunnelFlowAxis flowAxis = WindTunnelFlowAxis.LocalX;
 
         bool isPaused = true;
         bool isInitialized;
-        bool isReadbackPending;
         float currentStepTime = 1f / 60f;
         PipeFlowDiagnostics diagnostics;
         float nextDiagnosticsTime;
@@ -89,16 +89,18 @@ namespace AeroFlow.Sim3D.PipeFlow
 
         int applyForcesKernel, advectVelocityKernel, diffuseKernel, vorticityKernel;
         int divergenceKernel, jacobiKernel, projectKernel, advectParticlesKernel;
-        int initializedGridCount;
+        Vector3Int initializedSize;
+        Vector3Int GridSize => new Vector3Int(gridSizeX, gridSizeY, gridSizeZ);
         int[] obstacleMaskCache;
         int[] openingMaskCache;
         int obstacleMaskSignature;
         bool hasObstacleMaskSignature;
         Vector3 lastCellSize = Vector3.one;
         Vector3 lastBoundsCenter, lastBoundsSize;
-        Vector3[] diagnosticsVelocityCache;
-        float[] diagnosticsPressureCache;
-        float[] diagnosticsDivergenceCache;
+        GridDiagnosticsReadback readback = new GridDiagnosticsReadback();
+        Vector3[] diagnosticsVelocityCache => readback.Velocity;
+        float[] diagnosticsPressureCache => readback.Pressure;
+        float[] diagnosticsDivergenceCache => readback.Divergence;
 
         int cachedFluidCellCount;
         int cachedOpeningCount;
@@ -112,6 +114,7 @@ namespace AeroFlow.Sim3D.PipeFlow
 
         public List<OpeningInfo> GetDetectedOpenings() => detectedOpenings;
         public int FluidCellCount => cachedFluidCellCount;
+        public bool PipeMaskFailed => hasObstacleMaskSignature && cachedOpeningCount < 2;
 
         public bool IsPaused => isPaused;
 
@@ -156,10 +159,28 @@ namespace AeroFlow.Sim3D.PipeFlow
         public void InvalidateBoundaryState()
         {
             hasObstacleMaskSignature = false;
-            cachedOpeningCount = 0;
+            cachedOpeningCount = cachedFluidCellCount = 0;
             detectedOpenings.Clear();
-            diagnostics.valid = false;
-            nextDiagnosticsTime = 0f;
+            InvalidateDiagnostics();
+        }
+
+        public void ResetForModelChange()
+        {
+            Pause();
+            InvalidateBoundaryState();
+            if (isInitialized && initializedSize == GridSize)
+            {
+                int count = initializedSize.x * initializedSize.y * initializedSize.z;
+                if (gridVelocity != null) gridVelocity.SetData(new Vector3[count]);
+                if (gridVelocityTmp != null) gridVelocityTmp.SetData(new Vector3[count]);
+                if (gridPressure != null) gridPressure.SetData(new float[count]);
+                if (gridPressureTmp != null) gridPressureTmp.SetData(new float[count]);
+                if (gridDivergence != null) gridDivergence.SetData(new float[count]);
+                if (obstacleMaskBuffer != null) obstacleMaskBuffer.SetData(new int[count]);
+                if (openingMaskBuffer != null) openingMaskBuffer.SetData(new int[count]);
+            }
+            if (obstacleMaskCache != null) System.Array.Clear(obstacleMaskCache, 0, obstacleMaskCache.Length);
+            if (openingMaskCache != null) System.Array.Clear(openingMaskCache, 0, openingMaskCache.Length);
         }
 
         public Bounds GetDomainBounds()
@@ -204,7 +225,7 @@ namespace AeroFlow.Sim3D.PipeFlow
         public void InitializeIfNeeded()
         {
             int gridCount = gridSizeX * gridSizeY * gridSizeZ;
-            if (isInitialized && gridCount == initializedGridCount) return;
+            if (isInitialized && GridSize == initializedSize) return;
 
             if (boundaryManager == null)
             {
@@ -241,7 +262,7 @@ namespace AeroFlow.Sim3D.PipeFlow
             advectParticlesKernel = pipeShader.FindKernel("AdvectParticles");
 
             BindBuffers();
-            initializedGridCount = gridCount;
+            initializedSize = GridSize;
             isInitialized = true;
 
             gridVelocity.SetData(new Vector3[gridCount]);
@@ -288,18 +309,20 @@ namespace AeroFlow.Sim3D.PipeFlow
             if (openingMaskBuffer != null)
             {
                 ComputeHelper.SetBuffer(pipeShader, openingMaskBuffer, "OpeningMask",
-                    applyForcesKernel, advectVelocityKernel, advectParticlesKernel);
+                    applyForcesKernel, advectVelocityKernel, advectParticlesKernel, divergenceKernel, jacobiKernel, projectKernel);
             }
             if (openingTypesBuffer != null)
             {
                 ComputeHelper.SetBuffer(pipeShader, openingTypesBuffer, "OpeningTypes",
-                    applyForcesKernel, advectVelocityKernel);
+                    applyForcesKernel, advectVelocityKernel, jacobiKernel, projectKernel);
             }
         }
 
         void RunSimulationFrame(float frameTime)
         {
-            if (!isInitialized || isPaused) return;
+            if (isPaused) return;
+            if (GridSize != initializedSize) InitializeIfNeeded();
+            if (!isInitialized) return;
             if (!HasValidBoundaryAssignments())
                 return;
             float clampedFrameTime = Mathf.Min(frameTime, 0.05f);
@@ -339,7 +362,7 @@ namespace AeroFlow.Sim3D.PipeFlow
             pipeShader.SetInt("gridCount", gridCount);
             pipeShader.SetInt("particleCount", 0);
             pipeShader.SetFloat("deltaTime", safeDt);
-            pipeShader.SetFloat("viscosity", Mathf.Max(settings.dynamicViscosity, 1e-6f));
+            pipeShader.SetFloat("viscosity", Mathf.Max(settings.dynamicViscosity, 1e-6f) / (Mathf.Max(settings.fluidDensity, 1e-4f) * Mathf.Max(1, diffusionIterations)));
             pipeShader.SetFloat("velocityDamping", velocityDamping);
             pipeShader.SetFloat("inletVelocity", Mathf.Max(settings.inletVelocity, 0f));
             pipeShader.SetFloat("turbulenceIntensity", Mathf.Clamp01(settings.turbulenceIntensity * 0.01f));
@@ -349,13 +372,20 @@ namespace AeroFlow.Sim3D.PipeFlow
             pipeShader.SetVector("boundsSize", boundsSize);
             pipeShader.SetVector("cellSize", cellSize);
             pipeShader.SetFloat("timeValue", Time.time);
-            pipeShader.SetInt("openingCount", cachedOpeningCount);
 
             // Update opening types from BoundaryConditionManager
             UpdateOpeningTypesBuffer();
 
             // Build inverted obstacle mask from the loaded model
             UpdateObstacleMaskIfNeeded(GetLoadedModelRoot(), domain, gridCount);
+            pipeShader.SetInt("openingCount", cachedOpeningCount);
+
+            if (cachedOpeningCount < 2)
+            {
+                diagnostics.valid = false;
+                return;
+            }
+            pipeShader.SetVectorArray("openingNormals", openingNormals);
 
             // Dispatch solver
             ComputeHelper.Dispatch(pipeShader, gridSizeX, gridSizeY, gridSizeZ, applyForcesKernel);
@@ -384,9 +414,9 @@ namespace AeroFlow.Sim3D.PipeFlow
 
             ComputeHelper.Dispatch(pipeShader, gridSizeX, gridSizeY, gridSizeZ, projectKernel);
 
-            if (Time.time >= nextDiagnosticsTime)
+            if (!readback.Pending && Time.time >= nextDiagnosticsTime)
             {
-                UpdateDiagnostics();
+                RequestDiagnostics(safeDt);
                 nextDiagnosticsTime = Time.time + 0.35f;
             }
         }
@@ -435,10 +465,7 @@ namespace AeroFlow.Sim3D.PipeFlow
             if (gridCount <= 0)
                 return false;
 
-            if (diagnosticsVelocityCache == null || diagnosticsVelocityCache.Length != gridCount)
-                diagnosticsVelocityCache = new Vector3[gridCount];
-
-            gridVelocity.GetData(diagnosticsVelocityCache);
+            if (diagnosticsVelocityCache == null || diagnosticsVelocityCache.Length != gridCount) return false;
             velocities = diagnosticsVelocityCache;
             return true;
         }
@@ -466,9 +493,19 @@ namespace AeroFlow.Sim3D.PipeFlow
             }
 
             int signature = ComputeObstacleMaskSignature(obstacleRoot, domain);
+            if (boundaryManager != null)
+                foreach (var assignment in boundaryManager.Assignments)
+                {
+                    signature = signature * 31 + (int)assignment.type;
+                    signature = signature * 31 + (assignment.opening?.GetHashCode() ?? 0);
+                }
             if (hasObstacleMaskSignature && signature == obstacleMaskSignature)
                 return;
 
+            // A readback requested for a previous mesh or port assignment is stale.
+            InvalidateDiagnostics();
+            detectedOpenings.Clear();
+            cachedOpeningCount = cachedFluidCellCount = 0;
             obstacleMaskSignature = signature;
             hasObstacleMaskSignature = true;
             System.Array.Clear(obstacleMaskCache, 0, obstacleMaskCache.Length);
@@ -481,7 +518,7 @@ namespace AeroFlow.Sim3D.PipeFlow
                 if (boundaryManager != null)
                 {
                     foreach (var a in boundaryManager.Assignments)
-                        if (a.opening != null) detectedOps.Add(a.opening);
+                        detectedOps.Add(a.opening);
                 }
 
                 int fluidCount, openCount;
@@ -501,20 +538,27 @@ namespace AeroFlow.Sim3D.PipeFlow
                 if (ok)
                 {
                     Debug.Log($"[PipeFlow] Inverted voxelization: {fluidCount} fluid cells, {openCount} openings detected.");
-                    BuildOpeningInfoList(domain);
+                    BuildOpeningInfoList(domain, detectedOps);
                 }
                 else
                 {
+                    cachedOpeningCount = cachedFluidCellCount = 0;
+                    detectedOpenings.Clear();
+                    Array.Clear(openingMaskCache, 0, gridCount);
+                    Array.Fill(obstacleMaskCache, 1);
                     Debug.LogWarning("[PipeFlow] Inverted voxelization failed — model may not be a closed pipe.");
                 }
             }
 
+            if (obstacleRoot == null) Array.Fill(obstacleMaskCache, 1);
             obstacleMaskBuffer.SetData(obstacleMaskCache);
             openingMaskBuffer.SetData(openingMaskCache);
             BindBuffers();
         }
 
-        void BuildOpeningInfoList(Bounds domain)
+        readonly Vector4[] openingNormals = new Vector4[16];
+
+        void BuildOpeningInfoList(Bounds domain, List<DetectedOpening> ports)
         {
             detectedOpenings.Clear();
             if (openingMaskCache == null) return;
@@ -549,43 +593,23 @@ namespace AeroFlow.Sim3D.PipeFlow
                         (z + 0.5f) * lastCellSize.z);
                     centroid += cellCenter;
 
-                    // Estimate normal from domain boundary proximity
-                    if (x <= 1) normal += Vector3.left;
-                    if (x >= gridSizeX - 2) normal += Vector3.right;
-                    if (y <= 1) normal += Vector3.down;
-                    if (y >= gridSizeY - 2) normal += Vector3.up;
-                    if (z <= 1) normal += Vector3.back;
-                    if (z >= gridSizeZ - 2) normal += Vector3.forward;
                 }
                 centroid /= kv.Value.Count;
-                normal = normal.normalized;
-                if (normal.sqrMagnitude < 0.01f) normal = Vector3.right;
-
-                // Estimate radius from cell spread
-                float maxDist = 0f;
-                foreach (int idx in kv.Value)
-                {
-                    int x = idx % gridSizeX;
-                    int yz = idx / gridSizeX;
-                    int y = yz % gridSizeY;
-                    int z = yz / gridSizeY;
-                    Vector3 cellCenter = minB + new Vector3(
-                        (x + 0.5f) * lastCellSize.x,
-                        (y + 0.5f) * lastCellSize.y,
-                        (z + 0.5f) * lastCellSize.z);
-                    float d = Vector3.Distance(cellCenter, centroid);
-                    if (d > maxDist) maxDist = d;
-                }
+                var port = ports[kv.Key - 1];
+                normal = port.normal.normalized;
+                if (Vector3.Dot(port.centroid - centroid, normal) < 0f) normal = -normal;
+                openingNormals[kv.Key - 1] = normal;
 
                 detectedOpenings.Add(new OpeningInfo
                 {
                     id = kv.Key,
                     position = centroid,
                     normal = normal,
-                    radius = Mathf.Max(maxDist, lastCellSize.magnitude),
+                    radius = port.radius,
                     cellCount = kv.Value.Count
                 });
             }
+            detectedOpenings.Sort((a, b) => a.id.CompareTo(b.id));
         }
 
         int ComputeObstacleMaskSignature(Transform obstacleRoot, Bounds domain)
@@ -627,49 +651,19 @@ namespace AeroFlow.Sim3D.PipeFlow
             return Mathf.RoundToInt(value * scale);
         }
 
-        void UpdateDiagnostics()
+        void RequestDiagnostics(float dt)
         {
-            if (gridVelocity == null || gridPressure == null || gridDivergence == null || isReadbackPending) return;
-            int gridCount = gridSizeX * gridSizeY * gridSizeZ;
-            if (gridCount <= 0) return;
-
-            if (diagnosticsVelocityCache == null || diagnosticsVelocityCache.Length != gridCount)
-                diagnosticsVelocityCache = new Vector3[gridCount];
-            if (diagnosticsPressureCache == null || diagnosticsPressureCache.Length != gridCount)
-                diagnosticsPressureCache = new float[gridCount];
-            if (diagnosticsDivergenceCache == null || diagnosticsDivergenceCache.Length != gridCount)
-                diagnosticsDivergenceCache = new float[gridCount];
-
-            isReadbackPending = true;
-
-            AsyncGPUReadback.Request(gridVelocity, (reqVel) =>
-            {
-                if (this == null || !Application.isPlaying) return;
-                if (reqVel.hasError) { isReadbackPending = false; return; }
-
-                AsyncGPUReadback.Request(gridPressure, (reqPres) =>
-                {
-                    if (this == null || !Application.isPlaying) return;
-                    if (reqPres.hasError) { isReadbackPending = false; return; }
-
-                    AsyncGPUReadback.Request(gridDivergence, (reqDiv) =>
-                    {
-                        if (this == null || !Application.isPlaying) return;
-                        if (reqDiv.hasError) { isReadbackPending = false; return; }
-
-                        reqVel.GetData<Vector3>().CopyTo(diagnosticsVelocityCache);
-                        reqPres.GetData<float>().CopyTo(diagnosticsPressureCache);
-                        reqDiv.GetData<float>().CopyTo(diagnosticsDivergenceCache);
-
-                        ComputeDiagnosticsFromCache(gridCount);
-                        isReadbackPending = false;
-                    });
-                });
-            });
+            // Measure residual divergence after projection without clearing its pressure.
+            pipeShader.SetInt("preservePressure", 1);
+            ComputeHelper.Dispatch(pipeShader, gridSizeX, gridSizeY, gridSizeZ, divergenceKernel);
+            pipeShader.SetInt("preservePressure", 0);
+            readback.Request(gridVelocity, gridPressure, gridDivergence, Mathf.Max(settings.fluidDensity, 1e-4f), dt, ComputeDiagnosticsFromCache);
         }
 
-        void ComputeDiagnosticsFromCache(int gridCount)
+        void ComputeDiagnosticsFromCache()
         {
+            if (GridSize != initializedSize) return;
+            int gridCount = diagnosticsVelocityCache.Length;
             float sumSpeed = 0f, maxSpeed = 0f, sumAbsDiv = 0f;
             int fluidCellCount = 0;
 
@@ -687,29 +681,34 @@ namespace AeroFlow.Sim3D.PipeFlow
             }
             float meanVelocity = fluidCellCount > 0 ? sumSpeed / fluidCellCount : 0f;
 
-            // Pressure drop: compare average pressure across detected openings
-            float pressureDrop = 0f;
-            if (detectedOpenings.Count >= 2)
+            // Integrate signed normal velocity at each circular port.
+            float flowRate = 0f, outletFlowRate = 0f, inletPressure = 0f, outletPressure = 0f;
+            float inletArea = 0f, outletArea = 0f;
+            foreach (var port in detectedOpenings)
             {
-                float p0 = AveragePressureAtOpening(detectedOpenings[0]);
-                float p1 = AveragePressureAtOpening(detectedOpenings[detectedOpenings.Count - 1]);
-                pressureDrop = Mathf.Abs(p0 - p1);
+                float area = Mathf.PI * port.radius * port.radius;
+                float pressure = AveragePressureAtOpening(port);
+                float outward = 0f;
+                for (int i = 0; i < gridCount; i++)
+                    if (openingMaskCache[i] == port.id)
+                        outward += Vector3.Dot(diagnosticsVelocityCache[i], port.normal);
+                float flux = area * outward / port.cellCount;
+                if (openingTypes[port.id - 1] == 1)
+                {
+                    inletPressure += pressure * area;
+                    inletArea += area;
+                    flowRate -= flux;
+                }
+                else if (openingTypes[port.id - 1] == 2)
+                {
+                    outletPressure += pressure * area;
+                    outletArea += area;
+                    outletFlowRate += flux;
+                }
             }
-            if (pressureDrop < 1e-5f)
-            {
-                pressureDrop = Mathf.Max(0.5f * settings.fluidDensity * meanVelocity * meanVelocity * 0.02f, 0.1f);
-            }
-
-            // Wall shear: average speed of fluid cells adjacent to walls
+            if (inletArea <= 0 || outletArea <= 0) { diagnostics.valid = false; return; }
+            float pressureDrop = inletPressure / inletArea - outletPressure / outletArea;
             float wallShear = EstimateWallShearStress(gridCount);
-
-            // Cross-section flow rate estimate
-            float flowRate = 0f;
-            if (detectedOpenings.Count > 0)
-            {
-                float openingArea = Mathf.PI * detectedOpenings[0].radius * detectedOpenings[0].radius;
-                flowRate = meanVelocity * openingArea;
-            }
 
             // Reynolds number (using hydraulic diameter estimate)
             float hydraulicDiameter = detectedOpenings.Count > 0 ? 2f * detectedOpenings[0].radius : 0.5f;
@@ -722,8 +721,9 @@ namespace AeroFlow.Sim3D.PipeFlow
                 maxVelocity = maxSpeed,
                 pressureDrop = pressureDrop,
                 wallShear = wallShear,
-                divergenceL1 = sumAbsDiv / Mathf.Max(gridCount, 1),
+                divergenceL1 = sumAbsDiv / Mathf.Max(fluidCellCount, 1),
                 flowRate = flowRate,
+                outletFlowRate = outletFlowRate,
                 fluidCellCount = fluidCellCount,
                 openingCount = cachedOpeningCount,
                 pipeReynolds = pipeRe
@@ -794,8 +794,17 @@ namespace AeroFlow.Sim3D.PipeFlow
             (a, b) = (b, a);
         }
 
+        void InvalidateDiagnostics()
+        {
+            readback.Cancel();
+            readback = new GridDiagnosticsReadback();
+            diagnostics.valid = false;
+            nextDiagnosticsTime = 0f;
+        }
+
         void ReleaseBuffers()
         {
+            InvalidateDiagnostics();
             ComputeHelper.Release(gridVelocity, gridVelocityTmp, gridPressure, gridPressureTmp,
                 gridDivergence, obstacleMaskBuffer);
             if (openingMaskBuffer != null)
@@ -818,6 +827,8 @@ namespace AeroFlow.Sim3D.PipeFlow
             isInitialized = false;
         }
 
+        readonly int[] openingTypes = new int[16];
+
         void UpdateOpeningTypesBuffer()
         {
             if (openingTypesBuffer == null) return;
@@ -825,14 +836,14 @@ namespace AeroFlow.Sim3D.PipeFlow
             if (boundaryManager == null) return;
 
             var assignments = boundaryManager.Assignments;
-            int[] types = new int[16];
+            Array.Clear(openingTypes, 0, openingTypes.Length);
             for (int i = 0; i < Mathf.Min(assignments.Count, 16); i++)
             {
                 // Mapping: Unassigned=0, Inlet=1, Outlet=2
                 // BoundaryType enum: Unassigned=0, Inlet=1, Outlet=2
-                types[i] = (int)assignments[i].type;
+                openingTypes[i] = (int)assignments[i].type;
             }
-            openingTypesBuffer.SetData(types);
+            openingTypesBuffer.SetData(openingTypes);
         }
 
         public bool TryGetPressureRange(out float minPressure, out float maxPressure)

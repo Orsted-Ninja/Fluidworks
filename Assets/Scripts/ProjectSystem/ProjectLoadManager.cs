@@ -50,7 +50,7 @@ namespace FluidWorks.ProjectSystem
                 // 3. Restore all systems
                 RestoreSimulationState(projectData, tempDir);
 
-                Debug.Log($"[LoadManager] Successfully restored project: {projectData.metadata.projectName}");
+                Debug.Log($"[LoadManager] Read project archive: {projectData.metadata.projectName}");
             }
             catch (Exception ex)
             {
@@ -75,6 +75,30 @@ namespace FluidWorks.ProjectSystem
                 Debug.Log($"[LoadManager] Restored Camera to {state.visualization.cameraPosition}");
             }
 
+            bool hasWind = state.solver?.solverType == "WindTunnel" && state.solver.windSettings != null;
+            var ui = FindAnyObjectByType<AeroFlow.UI.MainScreenController>();
+            if (hasWind && ui != null) ui.PrepareWindProject();
+
+            void ApplyInputs(AeroFlow.Core.RuntimeModelLoader model)
+            {
+                if (model != null && state.geometry.userScale > 0f && float.IsFinite(state.geometry.userScale))
+                    model.SetModelScale(state.geometry.userScale);
+                if (!hasWind) return; // Older projects have no saved solver inputs.
+                var wind = FindAnyObjectByType<WindTunnelSimulation3D>();
+                if (wind == null || !wind.isActiveAndEnabled)
+                {
+                    Debug.LogWarning("[LoadManager] Wind tunnel unavailable. Settings were not applied.");
+                    return;
+                }
+                wind.settings = state.solver.windSettings;
+                wind.useRawSolverDataOnly = state.solver.rawSolverOnly;
+                wind.ResetSimulation();
+                if (model != null) model.RefreshModelPlacement();
+                wind.SetVisualizationMode(wind.settings.visualizationMode);
+                if (ui != null) ui.RefreshWindProject(wind.settings.visualizationMode);
+                Debug.Log("[LoadManager] Restored wind inputs. Simulation paused.");
+            }
+
             // --- Restore Geometry ---
             if (!string.IsNullOrEmpty(state.geometry.modelPath))
             {
@@ -85,24 +109,14 @@ namespace FluidWorks.ProjectSystem
                     var loader = FindAnyObjectByType<AeroFlow.Core.RuntimeModelLoader>();
                     if (loader != null)
                     {
-                        loader.LoadModel(trueModelPath);
+                        loader.LoadModelWithCompletion(trueModelPath, null, () => ApplyInputs(loader));
+                        return;
                     }
                 }
+                Debug.LogWarning("[LoadManager] Could not import the saved model.");
+                return;
             }
-
-            // --- Restore Solver Parameters ---
-            Debug.Log($"[LoadManager] Restoring Grid settings: {state.solver.gridSizeX}x{state.solver.gridSizeY}x{state.solver.gridSizeZ}");
-            // solver.viscosity = state.solver.viscosity;
-            // solver.density = state.solver.density;
-            // solver.timeStep = state.solver.timeStep;
-
-            // --- Restore Diagnostics ---
-            // Example: Force UI elements to update with loaded state.diagnostics.maxVelocity
-            Debug.Log($"[LoadManager] Diagnostic load: MeanVelocity = {state.diagnostics.meanVelocity}");
-            
-            // --- Restore Visualization state ---
-            // Example: Restoring the slice plane
-            // slicePlaneController.SetPosition(state.visualization.slicePlanePosition);
+            ApplyInputs(null);
         }
     }
 }

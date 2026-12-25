@@ -2,6 +2,7 @@ Shader "AeroFlow/StreamlineFlowURP"
 {
     Properties
     {
+        [Enum(UnityEngine.Rendering.CompareFunction)] _DepthTest ("Depth test", Float) = 4
         _BaseColor ("Color", Color) = (0.5, 0.9, 1.0, 0.9)
         _DashCount ("Dash Count", Range(2, 80)) = 24
         _DashRatio ("Dash Fill Ratio", Range(0.2, 0.95)) = 0.55
@@ -13,6 +14,7 @@ Shader "AeroFlow/StreamlineFlowURP"
 
     SubShader
     {
+        PackageRequirements { "com.unity.render-pipelines.universal" }
         Tags
         {
             "RenderType" = "Transparent"
@@ -23,6 +25,7 @@ Shader "AeroFlow/StreamlineFlowURP"
 
         Blend SrcAlpha OneMinusSrcAlpha
         ZWrite Off
+        ZTest [_DepthTest]
         Cull Off
 
         Pass
@@ -75,32 +78,17 @@ Shader "AeroFlow/StreamlineFlowURP"
 
             half4 frag(Varyings i) : SV_Target
             {
-                float u = i.uv.x; // 0..1 along the line
-
-                // Scrolling dash pattern
-                float scrolled = u * _DashCount - _Time.y * _FlowSpeed;
-                float dashPattern = frac(scrolled);
-
-                // Smooth dash edges for anti-aliasing
-                float dashWidth = _DashRatio;
-                float edge = 0.06;
-                float dash = smoothstep(0.0, edge, dashPattern)
-                           * smoothstep(dashWidth + edge, dashWidth, dashPattern);
-
-                // Secondary subtle pulse wave
-                float pulse = 0.85 + 0.15 * sin(u * 6.2832 * 3.0 - _Time.y * _FlowSpeed * 1.7);
-
-                // Tail fade: alpha decreases along the line
-                float tailFade = lerp(1.0, _FadeEnd, smoothstep(_FadeStart, 1.0, u));
-
-                // Base color from vertex color (set by LineRenderer per-vertex colors)
+                // Continuous path with a tapered travelling highlight.
+                float u = saturate(i.uv.x);
+                float phase = frac(u * _DashCount - _Time.y * _FlowSpeed);
+                float head = smoothstep(0.0, _DashRatio, phase)
+                           * (1.0 - smoothstep(_DashRatio, _DashRatio + 0.08, phase));
+                float rim = smoothstep(0.0, 0.28, min(i.uv.y, 1.0 - i.uv.y));
+                float fade = lerp(1.0, max(_FadeEnd, 0.45), smoothstep(min(_FadeStart, 0.99), 1.0, u));
                 half4 col = i.color * _BaseColor;
+                col.rgb = lerp(col.rgb, 1.0, saturate(0.36 * head * _GlowIntensity));
+                col.a *= rim * fade * (0.48 + 0.52 * head);
 
-                // Apply glow boost
-                col.rgb *= 1.0 + _GlowIntensity * dash * pulse;
-
-                // Combine alpha: vertex alpha * dash * tail fade
-                col.a *= lerp(0.15, 1.0, dash) * tailFade * pulse;
 
                 // Apply fog
                 col.rgb = MixFog(col.rgb, i.fogFactor);
@@ -123,6 +111,7 @@ Shader "AeroFlow/StreamlineFlowURP"
 
         Blend SrcAlpha OneMinusSrcAlpha
         ZWrite Off
+        ZTest [_DepthTest]
         Cull Off
 
         Pass
@@ -168,22 +157,17 @@ Shader "AeroFlow/StreamlineFlowURP"
 
             fixed4 frag(v2f i) : SV_Target
             {
-                float u = i.uv.x;
-
-                float scrolled = u * _DashCount - _Time.y * _FlowSpeed;
-                float dashPattern = frac(scrolled);
-
-                float dashWidth = _DashRatio;
-                float edge = 0.06;
-                float dash = smoothstep(0.0, edge, dashPattern)
-                           * smoothstep(dashWidth + edge, dashWidth, dashPattern);
-
-                float pulse = 0.85 + 0.15 * sin(u * 6.2832 * 3.0 - _Time.y * _FlowSpeed * 1.7);
-                float tailFade = lerp(1.0, _FadeEnd, smoothstep(_FadeStart, 1.0, u));
-
+                // Continuous path with a tapered travelling highlight.
+                float u = saturate(i.uv.x);
+                float phase = frac(u * _DashCount - _Time.y * _FlowSpeed);
+                float head = smoothstep(0.0, _DashRatio, phase)
+                           * (1.0 - smoothstep(_DashRatio, _DashRatio + 0.08, phase));
+                float rim = smoothstep(0.0, 0.28, min(i.uv.y, 1.0 - i.uv.y));
+                float fade = lerp(1.0, max(_FadeEnd, 0.45), smoothstep(min(_FadeStart, 0.99), 1.0, u));
                 fixed4 col = i.color * _BaseColor;
-                col.rgb *= 1.0 + _GlowIntensity * dash * pulse;
-                col.a *= lerp(0.15, 1.0, dash) * tailFade * pulse;
+                col.rgb = lerp(col.rgb, 1.0, saturate(0.36 * head * _GlowIntensity));
+                col.a *= rim * fade * (0.48 + 0.52 * head);
+
 
                 UNITY_APPLY_FOG(i.fogCoord, col);
                 return col;

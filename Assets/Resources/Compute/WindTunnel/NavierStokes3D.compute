@@ -26,6 +26,7 @@ int gridCount;
 int particleCount;
 
 float deltaTime;
+int preservePressure;
 float viscosity;
 float velocityDamping;
 float inletVelocity;
@@ -87,9 +88,10 @@ float3 SampleVelocityAtWorld(float3 world)
     float3 minB = boundsCenter - boundsSize * 0.5;
     float3 uv = saturate((world - minB) / max(boundsSize, float3(1e-3, 1e-3, 1e-3)));
 
-    float fx = clamp(uv.x * (gridSizeX - 1), 0.0, gridSizeX - 1.001);
-    float fy = clamp(uv.y * (gridSizeY - 1), 0.0, gridSizeY - 1.001);
-    float fz = clamp(uv.z * (gridSizeZ - 1), 0.0, gridSizeZ - 1.001);
+    // Invert CellCenterWorld exactly so sampling a stationary cell does not drift.
+    float fx = clamp(uv.x * gridSizeX - 0.5, 0.0, gridSizeX - 1.0);
+    float fy = clamp(uv.y * gridSizeY - 0.5, 0.0, gridSizeY - 1.0);
+    float fz = clamp(uv.z * gridSizeZ - 0.5, 0.0, gridSizeZ - 1.0);
 
     int x0 = (int)floor(fx);
     int y0 = (int)floor(fy);
@@ -516,16 +518,14 @@ void DiffuseVelocity(uint3 id : SV_DispatchThreadID)
     int3 czp = ClampCell(c + int3(0, 0, 1));
     int3 czm = ClampCell(c + int3(0, 0, -1));
 
-    float3 lap = GridVelocity[Flatten(cxp.x, cxp.y, cxp.z)] +
-                 GridVelocity[Flatten(cxm.x, cxm.y, cxm.z)] +
-                 GridVelocity[Flatten(cyp.x, cyp.y, cyp.z)] +
-                 GridVelocity[Flatten(cym.x, cym.y, cym.z)] +
-                 GridVelocity[Flatten(czp.x, czp.y, czp.z)] +
-                 GridVelocity[Flatten(czm.x, czm.y, czm.z)] -
-                 6.0 * GridVelocity[idx];
-
-    float h = max(min(cellSize.x, min(cellSize.y, cellSize.z)), 1e-3);
-    GridVelocityTmp[idx] = GridVelocity[idx] + viscosity * deltaTime * lap / (h * h);
+    float3 spacing = max(cellSize, 1e-3);
+    float3 weight = rcp(spacing * spacing);
+    float3 center = GridVelocity[idx];
+    float3 lap =
+        weight.x * (GridVelocity[Flatten(cxp.x, cxp.y, cxp.z)] + GridVelocity[Flatten(cxm.x, cxm.y, cxm.z)] - 2.0 * center) +
+        weight.y * (GridVelocity[Flatten(cyp.x, cyp.y, cyp.z)] + GridVelocity[Flatten(cym.x, cym.y, cym.z)] - 2.0 * center) +
+        weight.z * (GridVelocity[Flatten(czp.x, czp.y, czp.z)] + GridVelocity[Flatten(czm.x, czm.y, czm.z)] - 2.0 * center);
+    GridVelocityTmp[idx] = center + viscosity * deltaTime * lap;
 }
 
 [numthreads(8, 8, 4)]
@@ -602,7 +602,7 @@ void ComputeDivergence(uint3 id : SV_DispatchThreadID)
                 (vyp.y - vym.y) / (2.0 * max(cellSize.y, 1e-3)) +
                 (vzp.z - vzm.z) / (2.0 * max(cellSize.z, 1e-3));
     GridDivergence[idx] = div;
-    GridPressure[idx] = 0;
+    if (preservePressure == 0) GridPressure[idx] = 0;
 }
 
 [numthreads(8, 8, 4)]
@@ -619,15 +619,13 @@ void JacobiPressure(uint3 id : SV_DispatchThreadID)
     int3 czp = ClampCell(c + int3(0, 0, 1));
     int3 czm = ClampCell(c + int3(0, 0, -1));
 
-    float ps = GridPressure[Flatten(cxp.x, cxp.y, cxp.z)] +
-               GridPressure[Flatten(cxm.x, cxm.y, cxm.z)] +
-               GridPressure[Flatten(cyp.x, cyp.y, cyp.z)] +
-               GridPressure[Flatten(cym.x, cym.y, cym.z)] +
-               GridPressure[Flatten(czp.x, czp.y, czp.z)] +
-               GridPressure[Flatten(czm.x, czm.y, czm.z)];
-
-    float h = max(min(cellSize.x, min(cellSize.y, cellSize.z)), 1e-3);
-    GridPressureTmp[idx] = (ps - GridDivergence[idx] * h * h) / 6.0;
+    float3 spacing = max(cellSize, 1e-3);
+    float3 weight = rcp(spacing * spacing);
+    float ps =
+        weight.x * (GridPressure[Flatten(cxp.x, cxp.y, cxp.z)] + GridPressure[Flatten(cxm.x, cxm.y, cxm.z)]) +
+        weight.y * (GridPressure[Flatten(cyp.x, cyp.y, cyp.z)] + GridPressure[Flatten(cym.x, cym.y, cym.z)]) +
+        weight.z * (GridPressure[Flatten(czp.x, czp.y, czp.z)] + GridPressure[Flatten(czm.x, czm.y, czm.z)]);
+    GridPressureTmp[idx] = (ps - GridDivergence[idx]) / (2.0 * (weight.x + weight.y + weight.z));
 }
 
 [numthreads(8, 8, 4)]

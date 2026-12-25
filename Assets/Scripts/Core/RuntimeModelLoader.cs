@@ -57,7 +57,6 @@ namespace AeroFlow.Core
         private Transform baseModelParent;
         private float modelScaleFactor = 1f;
         private float autoFitScaleFactor = 1f;
-        private bool damBreakInitialFitApplied;
 
         public void OpenFilePicker()
         {
@@ -92,12 +91,14 @@ namespace AeroFlow.Core
                     StandaloneFileBrowser.OpenFilePanelAsync("Optional Simulation Mesh / CAD", "", simFilters, false, (simPaths) =>
                     {
                         string simulationPath = simPaths != null && simPaths.Length > 0 ? simPaths[0] : null;
-                        LoadModel(visualPath, simulationPath);
+                        // The simulation mesh is optional. Cancelling its picker must still
+                        // finish the visual import and release the picker lock.
+                        LoadModelWithCompletion(visualPath, simulationPath, null);
                     });
                 }
                 else
                 {
-                    LoadModel(visualPath, null);
+                    LoadModelWithCompletion(visualPath, null, null);
                 }
             });
 #else
@@ -111,7 +112,12 @@ namespace AeroFlow.Core
 #endif
         }
 
-        public async void LoadModel(string visualPath, string simulationPath = null)
+        public void LoadModel(string visualPath, string simulationPath = null)
+            => LoadModelWithCompletion(visualPath, simulationPath, null);
+
+        // Completion belongs to this import only. Cancelled or superseded requests
+        // must never apply their settings to the next model.
+        internal async void LoadModelWithCompletion(string visualPath, string simulationPath, System.Action onLoaded)
         {
             if (string.IsNullOrWhiteSpace(visualPath))
             {
@@ -130,7 +136,6 @@ namespace AeroFlow.Core
                     return;
                 }
 
-                ClearCurrentModel();
                 EnsureDefaultMaterial();
 
                 var descriptor = new DualModelDescriptor
@@ -156,29 +161,64 @@ namespace AeroFlow.Core
                     return;
                 }
 
+                GameObject previousModel = currentModelInstance;
+                DualModelDescriptor previousDescriptor = CurrentDescriptor;
+                MeshValidationReport previousValidation = CurrentMeshValidationReport;
+                PartRegistry previousPartRegistry = CurrentPartRegistry;
+                Transform previousSimulationRoot = CurrentSimulationGeometryRoot;
+                Vector3 previousBasePosition = baseModelPosition;
+                Quaternion previousBaseRotation = baseModelRotation;
+                Transform previousBaseParent = baseModelParent;
+                Vector3 previousBaseScale = baseModelScale;
+                float previousAutoFitScale = autoFitScaleFactor;
+                float previousModelScale = modelScaleFactor;
+
                 AttachModelRoot(pendingModelInstance);
                 pendingModelInstance.name = "LoadedModel";
                 currentModelInstance = pendingModelInstance;
                 CurrentDescriptor = descriptor;
-                AttachSimulationProxy(simulationPath);
-                PostProcessModel();
-                NotifyModelLoaded();
+                CurrentMeshValidationReport = default;
+                CurrentPartRegistry = null;
+                CurrentSimulationGeometryRoot = null;
+                RuntimeModelLookup.ClearCache();
+                try
+                {
+                    AttachSimulationProxy(simulationPath);
+                    PostProcessModel();
+                    NotifyModelLoaded();
+                }
+                catch
+                {
+                    currentModelInstance = previousModel;
+                    CurrentDescriptor = previousDescriptor;
+                    CurrentMeshValidationReport = previousValidation;
+                    CurrentPartRegistry = previousPartRegistry;
+                    CurrentSimulationGeometryRoot = previousSimulationRoot;
+                    baseModelPosition = previousBasePosition;
+                    baseModelRotation = previousBaseRotation;
+                    baseModelParent = previousBaseParent;
+                    baseModelScale = previousBaseScale;
+                    autoFitScaleFactor = previousAutoFitScale;
+                    modelScaleFactor = previousModelScale;
+                    RuntimeModelLookup.ClearCache();
+                    DestroyModelRoot(pendingModelInstance);
+                    pendingModelInstance = null;
+                    throw;
+                }
+
+                // Keep the old model visible until its replacement has loaded and passed
+                // post-processing. This avoids blanking every workflow on a bad import.
+                if (previousModel != null && previousModel != pendingModelInstance)
+                    DestroyModelRoot(previousModel);
             }
             catch (OperationCanceledException)
             {
-                if (requestId == loadRequestId)
-                {
-                    DestroyModelRoot(pendingModelInstance);
-                }
+                DestroyModelRoot(pendingModelInstance);
             }
             catch (System.Exception ex)
             {
                 Debug.LogError($"[ModelLoader] Critical exception during load: {ex}");
-                if (requestId == loadRequestId)
-                {
-                    ClearCurrentModel();
-                }
-                else
+                if (pendingModelInstance != null)
                 {
                     DestroyModelRoot(pendingModelInstance);
                 }
@@ -197,26 +237,8 @@ namespace AeroFlow.Core
                     isLoadInProgress = false;
                 }
             }
-        }
-
-        private void ClearCurrentModel()
-        {
-            if (currentModelInstance != null)
-            {
-                DestroyModelRoot(currentModelInstance);
-            }
-            
-            RuntimeModelLookup.ClearCache();
-
-            currentModelInstance = null;
-            CurrentDescriptor = null;
-            CurrentMeshValidationReport = default;
-            CurrentPartRegistry = null;
-            CurrentSimulationGeometryRoot = null;
-            autoFitScaleFactor = 1f;
-            modelScaleFactor = 1f;
-            baseModelScale = Vector3.one;
-            damBreakInitialFitApplied = false;
+            if (requestId == loadRequestId && currentModelInstance != null && currentModelInstance == pendingModelInstance)
+                onLoaded?.Invoke();
         }
 
         private GameObject CreatePendingModelRoot(int requestId)
@@ -247,7 +269,6 @@ namespace AeroFlow.Core
             baseModelScale = modelRoot.transform.localScale;
             autoFitScaleFactor = 1f;
             modelScaleFactor = 1f;
-            damBreakInitialFitApplied = false;
         }
 
         private bool HasActiveSimulationContext()
@@ -578,7 +599,8 @@ namespace AeroFlow.Core
                 bootstrapper.SetRenderMode(AeroFlow.Display.VisualsBootstrapper.LastRenderMode);
             }
 
-            var camController = FindAnyObjectByType<AeroFlow.UI.CameraController>();
+            // Additive scenes may retain controllers on disabled cameras.
+            var camController = Camera.main != null ? Camera.main.GetComponent<AeroFlow.UI.CameraController>() : null;
             if (camController != null)
             {
                 camController.FrameBounds(bounds, 1.35f);
@@ -999,7 +1021,6 @@ namespace AeroFlow.Core
                     {
                         float fitScale = maxFit / maxDim;
                         ApplyFitScale(fitScale);
-                        damBreakInitialFitApplied = true;
                         TryGetRenderableBounds(out bounds);
                     }
 

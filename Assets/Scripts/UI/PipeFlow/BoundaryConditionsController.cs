@@ -174,7 +174,7 @@ namespace AeroFlow.UI
                 }
                 else
                 {
-                    _statusLabel.text = "Ready. Press Play to compute surface results.";
+                    _statusLabel.text = "Green = inlet. Red = outlet.";
                 }
             }
 

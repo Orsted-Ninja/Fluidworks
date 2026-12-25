@@ -49,7 +49,7 @@ namespace AeroFlow.Managers
             startTime = Time.unscaledTime;
             nextFrameTime = startTime;
 
-            string captureStamp = System.DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            string captureStamp = System.DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + System.Guid.NewGuid().ToString("N");
             captureDir = Path.Combine(Application.persistentDataPath, "Captures", captureStamp);
             if (!string.IsNullOrEmpty(outputMp4Path))
             {
@@ -78,7 +78,7 @@ namespace AeroFlow.Managers
                 frameTexture = new Texture2D(width, height, TextureFormat.RGB24, false);
             }
 
-            StartCoroutine(CaptureLoop());
+            StartCoroutine(CaptureLoop(captureDir));
             UnityEngine.Debug.Log($"[VideoCapture] Recording started ({(simulationCameraOnly ? "simulation only" : "full screen")}): {captureDir}");
         }
 
@@ -97,12 +97,16 @@ namespace AeroFlow.Managers
 
             UnityEngine.Debug.Log($"[VideoCapture] Recording stopped. {frameIndex} frames captured.");
 
-            if (autoEncodeToMp4) StartCoroutine(EncodeMp4());
+            if (frameTexture != null) Destroy(frameTexture);
+            frameTexture = null;
+            if (autoEncodeToMp4 && frameIndex > 0)
+                StartCoroutine(EncodeMp4(captureDir, outputMp4Path, deleteFramesAfterEncode));
+            outputMp4Path = null;
         }
 
         public void StartRecordingWithSavePath(string savePath)
         {
-            if (string.IsNullOrEmpty(savePath)) return;
+            if (isRecording || string.IsNullOrEmpty(savePath)) return;
             outputMp4Path = savePath;
             StartRecording();
         }
@@ -127,11 +131,12 @@ namespace AeroFlow.Managers
             return best;
         }
 
-        private IEnumerator CaptureLoop()
+        private IEnumerator CaptureLoop(string session)
         {
             while (isRecording)
             {
                 yield return new WaitForEndOfFrame();
+                if (!isRecording || session != captureDir) yield break;
 
                 float now = Time.unscaledTime;
                 if (now < nextFrameTime) continue;
@@ -172,7 +177,7 @@ namespace AeroFlow.Managers
             }
         }
 
-        private IEnumerator EncodeMp4()
+        private IEnumerator EncodeMp4(string directory, string destination, bool deleteOnSuccess)
         {
             string ffmpegPath = ResolveFfmpegPath();
             if (string.IsNullOrEmpty(ffmpegPath))
@@ -182,10 +187,10 @@ namespace AeroFlow.Managers
                 yield break;
             }
 
-            string outputPath = !string.IsNullOrEmpty(outputMp4Path)
-                ? outputMp4Path
-                : Path.Combine(captureDir, "capture.mp4");
-            string args = $"-y -framerate {captureFPS} -i \"{Path.Combine(captureDir, "frame_%05d.png")}\" -c:v libx264 -pix_fmt yuv420p \"{outputPath}\"";
+            string outputPath = !string.IsNullOrEmpty(destination)
+                ? destination
+                : Path.Combine(directory, "capture.mp4");
+            string args = $"-y -framerate {captureFPS} -i \"{Path.Combine(directory, "frame_%05d.png")}\" -c:v libx264 -pix_fmt yuv420p \"{outputPath}\"";
 
             var psi = new ProcessStartInfo
             {
@@ -212,21 +217,28 @@ namespace AeroFlow.Managers
                 yield break;
             }
 
-            while (!proc.HasExited) yield return null;
+            using (proc)
+            {
+                while (!proc.HasExited) yield return null;
+                if (proc.ExitCode != 0 || !File.Exists(outputPath) || new FileInfo(outputPath).Length == 0)
+                {
+                    UnityEngine.Debug.LogError($"[VideoCapture] Encode failed (exit {proc.ExitCode}). PNG frames retained in {directory}.");
+                    yield break;
+                }
+            }
             UnityEngine.Debug.Log($"[VideoCapture] MP4 saved: {outputPath}");
 
-            if (deleteFramesAfterEncode)
+            if (deleteOnSuccess)
             {
-                foreach (var file in Directory.GetFiles(captureDir, "frame_*.png"))
+                foreach (var file in Directory.GetFiles(directory, "frame_*.png"))
                 {
                     File.Delete(file);
                 }
 
-                try { Directory.Delete(captureDir, false); }
+                try { Directory.Delete(directory, false); }
                 catch { /* ignore if dir not empty */ }
             }
 
-            outputMp4Path = null;
         }
 
         private string ResolveFfmpegPath()
@@ -237,17 +249,17 @@ namespace AeroFlow.Managers
             }
 
             string streamingPath = Path.Combine(Application.streamingAssetsPath, "Tools", "ffmpeg.exe");
-            if (File.Exists(streamingPath)) return streamingPath;
 
-            // Try system PATH
+            // Prefer an installed encoder with its runtime libraries over the standalone fallback.
             string pathEnv = System.Environment.GetEnvironmentVariable("PATH") ?? "";
             foreach (string dir in pathEnv.Split(Path.PathSeparator))
             {
+                if (!Path.IsPathRooted(dir)) continue;
                 string candidate = Path.Combine(dir, "ffmpeg.exe");
                 if (File.Exists(candidate)) return candidate;
             }
 
-            return null;
+            return File.Exists(streamingPath) ? streamingPath : null;
         }
 
         private void OnDestroy()

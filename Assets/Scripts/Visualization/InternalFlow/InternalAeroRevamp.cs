@@ -23,11 +23,12 @@ namespace AeroFlow.Visualization
     public class InternalAeroRevamp : MonoBehaviour
     {
         [Header("Flow Visualization")]
-        public int streamlineCount = 40;
-        public int pointsPerLine = 120;
+        public int streamlineCount = 24;
+        public int pointsPerLine = 256;
         public float lineWidth = 0.02f;
         public float flowSpeed = 1.5f;
         public Material streamlineMaterial;
+        private bool ownsMaterial;
 
         [Header("Opening Markers")]
         public float markerScale = 1.0f;
@@ -52,21 +53,6 @@ namespace AeroFlow.Visualization
 
         private void ClearLegacyObjects()
         {
-            var oldLines = GameObject.FindObjectsByType<LineRenderer>(FindObjectsSortMode.None);
-            foreach (var lr in oldLines)
-            {
-                if (lr != null && lr.gameObject != null &&
-                    (lr.name.StartsWith("InternalFlowLine_") || lr.name.StartsWith("Streamline_")))
-                {
-                    Destroy(lr.gameObject);
-                }
-            }
-
-            var oldInlet = GameObject.Find("InternalFlow_Inlet");
-            if (oldInlet != null) Destroy(oldInlet);
-            var oldOutlet = GameObject.Find("InternalFlow_Outlet");
-            if (oldOutlet != null) Destroy(oldOutlet);
-
             // Clear old opening markers
             foreach (var op in openings)
             {
@@ -107,6 +93,7 @@ namespace AeroFlow.Visualization
                     Destroy(lr.gameObject);
             }
             _lines.Clear();
+            if (ownsMaterial && streamlineMaterial != null) Destroy(streamlineMaterial);
 
             foreach (var op in openings)
             {
@@ -142,11 +129,18 @@ namespace AeroFlow.Visualization
             if (boundaryManager == null) boundaryManager = FindAnyObjectByType<BoundaryConditionManager>();
 
             var detected = _sim.GetDetectedOpenings();
-            if (detected == null || detected.Count == 0) return;
+            if (detected == null) return;
 
             // Always rebuild if count doesn't match or assignments changed
             bool needsRebuild = detected.Count != openings.Count;
-            if (boundaryManager != null && boundaryManager.Assignments.Count != openings.Count) needsRebuild = true;
+            for (int i = 0; !needsRebuild && i < detected.Count; i++)
+            {
+                bool inlet = boundaryManager != null && i < boundaryManager.Assignments.Count &&
+                    boundaryManager.Assignments[i].type == Sim3D.PipeFlow.BoundaryType.Inlet;
+                needsRebuild = inlet != (openings[i].type == OpeningType.Inlet) ||
+                    openings[i].position != detected[i].position || openings[i].normal != detected[i].normal ||
+                    openings[i].radius != detected[i].radius;
+            }
 
             if (!needsRebuild) return;
 
@@ -197,7 +191,8 @@ namespace AeroFlow.Visualization
         {
             if (streamlineMaterial == null)
             {
-                Shader s = Shader.Find("AeroFlow/VertexColorURP");
+                ownsMaterial = true;
+                Shader s = AeroFlow.Rendering.RuntimeShaderResolver.FindLineShader();
                 if (s == null)
                 {
                     Debug.LogError("[InternalAero] Streamline shader not found.");
@@ -206,6 +201,14 @@ namespace AeroFlow.Visualization
                 else
                 {
                     streamlineMaterial = new Material(s);
+                    if (s.name == "AeroFlow/StreamlineFlowURP")
+                    {
+                        // Interior streamlines are an X-ray overlay on the opaque pipe.
+                        streamlineMaterial.SetFloat("_DepthTest", (float)UnityEngine.Rendering.CompareFunction.Always);
+                        streamlineMaterial.SetColor("_BaseColor", Color.white);
+                        streamlineMaterial.SetFloat("_DashCount", 6f);
+                        streamlineMaterial.SetFloat("_FlowSpeed", flowSpeed);
+                    }
                 }
             }
 
@@ -215,7 +218,7 @@ namespace AeroFlow.Visualization
                 go.transform.SetParent(this.transform);
                 var lr = go.AddComponent<LineRenderer>();
                 lr.startWidth = lr.endWidth = lineWidth;
-                lr.material = streamlineMaterial;
+                lr.sharedMaterial = streamlineMaterial;
                 lr.positionCount = 0;
                 lr.useWorldSpace = true;
                 _lines.Add(lr);
@@ -226,6 +229,8 @@ namespace AeroFlow.Visualization
         /// Draws streamlines through the pipe by integrating the solver's velocity field.
         /// Seeds lines at detected openings and integrates forward through fluid cells.
         /// </summary>
+        private Vector3[] trace;
+        private Gradient speedColors;
         private void UpdateFlowVisualization()
         {
             if (_sim != null && !string.Equals(PipeFlowSimulation3D.NormalizeVisualizationMode(_sim.settings.visualizationMode), PipeFlowSimulation3D.VisualizationStreamlines, System.StringComparison.OrdinalIgnoreCase))
@@ -249,6 +254,8 @@ namespace AeroFlow.Visualization
 
             EnsureLinePool();
 
+            if (trace == null || trace.Length != pointsPerLine) trace = new Vector3[pointsPerLine];
+            speedColors ??= MakeVelocityGradient();
             // Seed streamlines from inlet opening(s)
             var inlets = new List<FlowOpening>();
             foreach (var op in openings)
@@ -268,8 +275,8 @@ namespace AeroFlow.Visualization
                 // Pick an inlet to seed from
                 var inlet = inlets[i % inlets.Count];
 
-                // Seed position: jitter around the inlet center within radius
-                float angle = (i * 137.5f + Time.time * flowSpeed * 20f) * Mathf.Deg2Rad;
+                // Seed position: fixed disk around the inlet center within radius
+                float angle = (i * 137.50776f) * Mathf.Deg2Rad;
                 float rFrac = Mathf.Sqrt((float)(i + 1) / streamlineCount) * 0.85f;
                 Vector3 right = Vector3.Cross(inlet.normal, Vector3.up).normalized;
                 if (right.sqrMagnitude < 0.01f)
@@ -279,38 +286,31 @@ namespace AeroFlow.Visualization
                 Vector3 seedPos = inlet.position + seedOffset;
 
                 // Integrate the streamline through the velocity field
-                List<Vector3> points = new List<Vector3>(pointsPerLine);
                 Vector3 pos = seedPos;
-                float stepLen = Mathf.Max(_fieldCellSize.magnitude * 0.5f, 0.02f);
-                float maxTravel = 50f; // world units
-                float traveled = 0f;
-
-                for (int p = 0; p < pointsPerLine; p++)
+                float stepLen = 0.8f * Mathf.Min(_fieldCellSize.x, _fieldCellSize.y, _fieldCellSize.z);
+                int count = 0;
+                float totalSpeed = 0f;
+                while (count < pointsPerLine && IsInFluidDomain(pos))
                 {
-                    points.Add(pos);
-
                     Vector3 vel = SampleVelocity(pos);
                     float speed = vel.magnitude;
-                    if (speed < 0.001f) break;
-                    if (traveled > maxTravel) break;
-
-                    Vector3 dir = vel / speed;
-                    pos += dir * stepLen;
-                    traveled += stepLen;
-
-                    // Check if we've left the fluid domain
-                    if (!IsInFluidDomain(pos)) break;
+                    if (!float.IsFinite(speed) || speed < 0.001f) break;
+                    totalSpeed += speed;
+                    trace[count++] = pos;
+                    Vector3 mid = pos + vel * (0.5f * stepLen / speed);
+                    if (!IsInFluidDomain(mid)) break;
+                    Vector3 midVel = SampleVelocity(mid);
+                    if (midVel.sqrMagnitude < 1e-6f) break;
+                    pos += midVel.normalized * stepLen;
                 }
 
-                lr.positionCount = points.Count;
-                lr.SetPositions(points.ToArray());
-
-                // Color by speed (blue→cyan→green→yellow→red)
-                float maxV = Mathf.Max(_sim.settings.inletVelocity * 1.5f, 1f);
-                Gradient grad = MakeVelocityGradient();
-                lr.colorGradient = grad;
-                lr.startWidth = lineWidth;
-                lr.endWidth = lineWidth * 0.4f;
+                lr.positionCount = count < 2 ? 0 : count;
+                if (count < 2) continue;
+                lr.SetPositions(trace);
+                float maxV = Mathf.Max(_sim.settings.inletVelocity * 1.5f, 0.001f);
+                Color color = speedColors.Evaluate(Mathf.Clamp01(totalSpeed / (count * maxV)));
+                lr.startColor = lr.endColor = color;
+                lr.startWidth = lr.endWidth = Mathf.Min(lineWidth, inlet.radius * 0.043f);
             }
         }
 
@@ -327,9 +327,9 @@ namespace AeroFlow.Visualization
             uv.y = Mathf.Clamp01(uv.y);
             uv.z = Mathf.Clamp01(uv.z);
 
-            float fx = uv.x * (_fieldSizeX - 1);
-            float fy = uv.y * (_fieldSizeY - 1);
-            float fz = uv.z * (_fieldSizeZ - 1);
+            float fx = Mathf.Clamp(uv.x * _fieldSizeX - 0.5f, 0f, _fieldSizeX - 1f);
+            float fy = Mathf.Clamp(uv.y * _fieldSizeY - 0.5f, 0f, _fieldSizeY - 1f);
+            float fz = Mathf.Clamp(uv.z * _fieldSizeZ - 0.5f, 0f, _fieldSizeZ - 1f);
 
             int x0 = Mathf.FloorToInt(fx); int y0 = Mathf.FloorToInt(fy); int z0 = Mathf.FloorToInt(fz);
             int x1 = Mathf.Min(x0 + 1, _fieldSizeX - 1);

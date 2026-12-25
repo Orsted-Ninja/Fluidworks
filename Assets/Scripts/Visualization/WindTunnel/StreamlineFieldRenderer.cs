@@ -370,15 +370,11 @@ namespace AeroFlow.Visualization
             float tunnelHalfHeight = Vector3.Dot(tunnelBounds.extents, Abs(up)) * 0.90f;
             Vector3 inletCenter = GetInletCenter(tunnelBounds, dir, tunnelLength);
 
-            float centerSide = 0f;
-            float centerVertical = 0f;
             float bodyHalfLength = Mathf.Max(tunnelLength * 0.10f, 0.20f);
             float bodyHalfSide = tunnelHalfSide * 0.40f;
             float bodyHalfHeight = tunnelHalfHeight * 0.35f;
             if (hasModelBounds)
             {
-                centerSide = Vector3.Dot(modelBoundsCache.center - tunnelBounds.center, side);
-                centerVertical = Vector3.Dot(modelBoundsCache.center - tunnelBounds.center, up);
                 bodyHalfLength = Mathf.Clamp(ProjectHalfExtent(modelBoundsCache, dir) * 1.4f, tunnelLength * 0.05f, tunnelLength * 0.22f);
                 bodyHalfSide = Mathf.Clamp(ProjectHalfExtent(modelBoundsCache, side) * 2.1f, tunnelHalfSide * 0.14f, tunnelHalfSide * 0.70f);
                 bodyHalfHeight = Mathf.Clamp(ProjectHalfExtent(modelBoundsCache, up) * 1.9f, tunnelHalfHeight * 0.14f, tunnelHalfHeight * 0.70f);
@@ -394,43 +390,38 @@ namespace AeroFlow.Visualization
             int focusCount = hasModelBounds && !smokeMode
                 ? (pressureMode ? lineCount : Mathf.Clamp(Mathf.RoundToInt(lineCount * 0.35f), 0, lineCount))
                 : (smokeMode ? lineCount : 0);
-            int rows = Mathf.Max(2, Mathf.CeilToInt(Mathf.Sqrt(lineCount)));
-            int cols = Mathf.Max(2, Mathf.CeilToInt(lineCount / (float)rows));
-
+            // Distribute each group over its own full cross-section. The
+            // focused origin is already centered on the body in world space.
             for (int i = 0; i < lineCount; i++)
             {
-                int row = i / cols;
-                int col = i % cols;
-                float u = rows > 1 ? row / (float)(rows - 1) : 0.5f;
-                float v = cols > 1 ? col / (float)(cols - 1) : 0.5f;
+                int groupSize = i < focusCount ? focusCount : lineCount - focusCount;
+                int sample = i < focusCount ? i : i - focusCount;
+                int cols = Mathf.CeilToInt(Mathf.Sqrt(groupSize));
+                int rows = Mathf.CeilToInt(groupSize / (float)cols);
+                int row = sample / cols;
+                int rowSize = Mathf.Min(cols, groupSize - row * cols);
+                float u = (row + 0.5f) / rows;
+                float v = (sample % cols + 0.5f) / rowSize;
                 float normalizedY = u * 2f - 1f;
                 float normalizedZ = v * 2f - 1f;
 
                 float spanSide;
                 float spanUp;
-                float seedSideCenter;
-                float seedUpCenter;
 
                 if (i < focusCount)
                 {
                     spanSide = pressureMode ? bodyHalfSide * 0.72f : bodyHalfSide;
                     spanUp = pressureMode ? bodyHalfHeight * 0.68f : bodyHalfHeight;
-                    seedSideCenter = centerSide;
-                    seedUpCenter = centerVertical;
                 }
                 else if (hasModelBounds)
                 {
                     spanSide = tunnelHalfSide * 0.88f;
                     spanUp = tunnelHalfHeight * 0.85f;
-                    seedSideCenter = 0f;
-                    seedUpCenter = 0f;
                 }
                 else
                 {
                     spanSide = tunnelHalfSide;
                     spanUp = tunnelHalfHeight;
-                    seedSideCenter = 0f;
-                    seedUpCenter = 0f;
                 }
                 
                 if (smokeMode)
@@ -443,8 +434,8 @@ namespace AeroFlow.Visualization
                 float jitterUp = (Rand01() * 2f - 1f) * seedJitter * spanUp;
                 Vector3 seedBase = i < focusCount ? bodySeedOrigin : inletCenter;
                 Vector3 seed = seedBase
-                             + side * (seedSideCenter + normalizedZ * spanSide + jitterSide)
-                             + up * (seedUpCenter + normalizedY * spanUp + jitterUp);
+                             + side * (normalizedZ * spanSide + jitterSide)
+                             + up * (normalizedY * spanUp + jitterUp);
 
                 if (enforceStreamlineClearance && TryProjectOutsideBody(ref seed, dir))
                 {
@@ -499,7 +490,7 @@ namespace AeroFlow.Visualization
                 {
                     lr.startColor = new Color(baseColor.r * (0.9f + 0.1f * brightness), baseColor.g * (0.9f + 0.1f * brightness), baseColor.b, alpha);
                     lr.endColor = new Color(baseColor.r * 0.72f, baseColor.g * 0.72f, baseColor.b * 0.72f, 0.18f);
-                    lr.widthMultiplier = Mathf.Lerp(lineWidth * 0.88f, lineWidth * 1.5f, speedT);
+                    lr.widthMultiplier = Mathf.Lerp(lineWidth * 0.20f, lineWidth * 0.31f, speedT);
                 }
             }
 
@@ -740,7 +731,7 @@ namespace AeroFlow.Visualization
 
                 lr.startColor = new Color(baseColor.r, baseColor.g, baseColor.b, alpha);
                 lr.endColor = new Color(baseColor.r * 0.75f, baseColor.g * 0.75f, baseColor.b * 0.75f, 0.18f);
-                lr.widthMultiplier = Mathf.Lerp(lineWidth * 0.70f, lineWidth * 1.3f, speedT);
+                lr.widthMultiplier = Mathf.Lerp(lineWidth * 0.32f, lineWidth * 0.48f, speedT);
             }
 
             for (int i = lineCount; i < lines.Count; i++)
@@ -872,6 +863,8 @@ namespace AeroFlow.Visualization
                     }
                 }
 
+                // End a resolved trace at solid voxels rather than inventing a deflection.
+                if (snapshotReady && !stylizedEffects && navier != null && navier.IsObstacle(position)) break;
                 if (enforceStreamlineClearance && TryProjectOutsideBody(ref position, dir))
                 {
                     position += dir * (stepLength * 0.5f);
@@ -893,6 +886,7 @@ namespace AeroFlow.Visualization
                 float speed = k1.magnitude;
                 speedSum += speed;
 
+                if (speed < 1e-5f) break;
                 if (speed < vinf * (stylizedEffects ? 0.010f : 0.0008f) && used > 18)
                 {
                     break;
@@ -916,6 +910,7 @@ namespace AeroFlow.Visualization
                     break;
                 }
 
+                if (snapshotReady && !stylizedEffects && navier != null && navier.IsObstacle(midpoint)) break;
                 // Sub-step obstacle check: also test the midpoint
                 if (enforceStreamlineClearance && navier != null && navier.IsObstacle(midpoint))
                 {
@@ -1027,10 +1022,13 @@ namespace AeroFlow.Visualization
 
         private Vector3 SampleVelocity(Vector3 worldPos, Vector3 dir, Vector3 side, Vector3 up, float vinf)
         {
-            Vector3 presentation = ComputeAnalyticalFlow(worldPos, dir, side, up, vinf);
+
             string viz = windTunnel != null ? windTunnel.settings.visualizationMode : "Streamlines";
             bool effectsMode = string.Equals(viz, WindTunnelSimulation3D.VisualizationEffects, System.StringComparison.OrdinalIgnoreCase);
             bool rawSolverOnly = windTunnel != null && windTunnel.useRawSolverDataOnly;
+            if (snapshotReady && (rawSolverOnly || !effectsMode))
+                return SampleGrid(worldPos);
+            Vector3 presentation = ComputeAnalyticalFlow(worldPos, dir, side, up, vinf);
             // Favor solver data heavily — the analytical model is only a coarse fallback.
             float solverWeight = hasModelBounds
                 ? 1f
@@ -1064,9 +1062,9 @@ namespace AeroFlow.Visualization
                 return Vector3.zero;
             }
 
-            float lx = (worldPos.x - cachedOrigin.x) / Mathf.Max(cachedCellSize.x, 1e-5f);
-            float ly = (worldPos.y - cachedOrigin.y) / Mathf.Max(cachedCellSize.y, 1e-5f);
-            float lz = (worldPos.z - cachedOrigin.z) / Mathf.Max(cachedCellSize.z, 1e-5f);
+            float lx = (worldPos.x - cachedOrigin.x) / Mathf.Max(cachedCellSize.x, 1e-5f) - 0.5f;
+            float ly = (worldPos.y - cachedOrigin.y) / Mathf.Max(cachedCellSize.y, 1e-5f) - 0.5f;
+            float lz = (worldPos.z - cachedOrigin.z) / Mathf.Max(cachedCellSize.z, 1e-5f) - 0.5f;
 
             lx = Mathf.Clamp(lx, 0f, cachedSX - 1.001f);
             ly = Mathf.Clamp(ly, 0f, cachedSY - 1.001f);
@@ -1332,19 +1330,14 @@ namespace AeroFlow.Visualization
                 lr.numCornerVertices = 6;
                 lr.numCapVertices = 3;
                 lr.material = lineMaterial;
-                lr.startWidth = lineWidth;
-                lr.endWidth = lineWidth * 0.45f;
+                lr.widthCurve = AnimationCurve.Linear(0f, 1f, 1f, 0.7f);
                 lr.positionCount = 0;
                 lr.enabled = false;
                 lines.Add(lr);
             }
 
-            for (int i = 0; i < lines.Count; i++)
-            {
-                if (lines[i] == null) continue;
-                lines[i].startWidth = lineWidth;
-                lines[i].endWidth = lineWidth * 0.45f;
-            }
+            for (int i = desiredCount; i < lines.Count; i++)
+                if (lines[i] != null) lines[i].positionCount = 0;
         }
 
         private void EnsureMaterial()
@@ -1371,9 +1364,9 @@ namespace AeroFlow.Visualization
             if (lineMaterial.HasProperty("_SrcBlend")) lineMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
             if (lineMaterial.HasProperty("_DstBlend")) lineMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
             // Animated streamline shader properties
-            if (lineMaterial.HasProperty("_DashCount")) lineMaterial.SetFloat("_DashCount", 28f);
+            if (lineMaterial.HasProperty("_DashCount")) lineMaterial.SetFloat("_DashCount", 8f);
             if (lineMaterial.HasProperty("_DashRatio")) lineMaterial.SetFloat("_DashRatio", 0.52f);
-            if (lineMaterial.HasProperty("_FlowSpeed")) lineMaterial.SetFloat("_FlowSpeed", 2.8f);
+            if (lineMaterial.HasProperty("_FlowSpeed")) lineMaterial.SetFloat("_FlowSpeed", 1.35f);
             if (lineMaterial.HasProperty("_GlowIntensity")) lineMaterial.SetFloat("_GlowIntensity", 0.9f);
             if (lineMaterial.HasProperty("_FadeStart")) lineMaterial.SetFloat("_FadeStart", 0.55f);
             if (lineMaterial.HasProperty("_FadeEnd")) lineMaterial.SetFloat("_FadeEnd", 0.04f);

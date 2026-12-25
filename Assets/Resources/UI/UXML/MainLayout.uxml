@@ -26,7 +26,14 @@
             <ui:VisualElement name="center-block" class="center-block">
                 <!-- 3D Viewport Area -->
                 <ui:VisualElement name="viewport" class="viewport">
-                    <!-- This area is transparent to show the 3D scene -->
+                    <ui:VisualElement name="study-readout" picking-mode="Ignore" style="display: none;">
+                        <ui:Label name="study-title" picking-mode="Ignore" />
+                        <ui:Label name="study-values" picking-mode="Ignore" />
+                    </ui:VisualElement>
+                    <ui:VisualElement name="study-tools" style="display: none;">
+                        <ui:Button name="study-view" text="Side view" />
+                        <ui:Button name="study-action" />
+                    </ui:VisualElement>
 
 
                     <!-- Recording indicator overlay -->
@@ -74,6 +81,8 @@
         <ui:VisualElement name="status-bar" class="status-bar">
             <ui:Label name="status-mode-label" text="Ready" class="status-bar-text" />
             <ui:VisualElement style="flex-grow: 1;" />
+            <ui:Label name="flow-guide" class="status-bar-text" style="color: rgb(195, 214, 232); -unity-text-align: middle-center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" />
+            <ui:VisualElement style="flex-grow: 1;" />
             <ui:Label name="status-fps-label" text="" class="status-bar-text" />
             <ui:Label name="status-resolution-label" text="" class="status-bar-text" style="margin-left: 12px;" />
         </ui:VisualElement>
@@ -103,6 +112,14 @@
                         <ui:VisualElement class="frame-accent-br" />
                         
                         <ui:VisualElement class="home-scroll-container">
+                            <!-- Built-in geometry runs through the same import and solver paths as user models. -->
+                            <ui:VisualElement name="example-studies" class="home-group">
+                                <ui:Label text="RUN A SAMPLE STUDY" class="home-group-title" />
+                                <ui:Button name="run-open-wheel" class="study-launch" text="Open-wheel car     /     Wind tunnel" tooltip="Load a simplified race car and run the wind tunnel at 30 m/s." />
+                                <ui:Button name="run-straight-pipe" class="study-launch" text="Straight pipe     /     Water flow" tooltip="Run a two-port pipe at 2 m/s. Compare inlet and outlet flow." />
+                                <ui:Label name="study-loading" class="study-loading" style="display: none;" />
+                            </ui:VisualElement>
+
                             <!-- Project Actions -->
                             <ui:VisualElement class="home-group" name="home-group-project-actions">
                                 <ui:VisualElement class="home-group-header">
@@ -148,7 +165,7 @@
                                 </ui:Button>
                                 <ui:Button name="home-btn-machinery" class="home-action-btn">
                                     <ui:VisualElement class="btn-icon icon-machinery" />
-                                    <ui:Label text="Rotatory Mode" class="btn-text" />
+                                    <ui:Label text="Rotating Machinery" class="btn-text" />
                                 </ui:Button>
                                 <ui:Button name="home-btn-dambreak" class="home-action-btn">
                                     <ui:VisualElement class="btn-icon icon-dambreak" />

@@ -58,6 +58,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
         public float divergenceL1;
         public float torque;
         public float power;
+        public bool efficiencyValid;
         public float efficiency;
         public float angularVelocityRadS;
         public float machineReynolds;
@@ -103,11 +104,11 @@ namespace AeroFlow.Sim3D.RotatingMachinery
 
         int applyForcesKernel, advectVelocityKernel, diffuseKernel, vorticityKernel;
         int divergenceKernel, jacobiKernel, projectKernel, advectParticlesKernel;
-        int initializedGridCount;
+        Vector3Int initializedSize;
+        Vector3Int GridSize => new Vector3Int(gridSizeX, gridSizeY, gridSizeZ);
         int[] obstacleMaskCache;
         int obstacleMaskSignature;
         bool hasObstacleMaskSignature;
-        int lastLoggedObstacleMaskSolidCount = -1;
         float nextObstacleLogTime;
 
         private Vector3[] obstacleVelocityCache;
@@ -115,15 +116,12 @@ namespace AeroFlow.Sim3D.RotatingMachinery
         private Transform cachedPartRegistryRoot;
         private string lastVisualizationMode = "";
 
-        private UnityEngine.Rendering.AsyncGPUReadbackRequest velReq;
-        private UnityEngine.Rendering.AsyncGPUReadbackRequest pReq;
-        private UnityEngine.Rendering.AsyncGPUReadbackRequest divReq;
-        private bool diagnosticsPending = false;
         Vector3 lastCellSize = Vector3.one;
         Vector3 lastBoundsCenter, lastBoundsSize;
-        Vector3[] diagnosticsVelocityCache;
-        float[] diagnosticsPressureCache;
-        float[] diagnosticsDivergenceCache;
+        GridDiagnosticsReadback readback = new GridDiagnosticsReadback();
+        Vector3[] diagnosticsVelocityCache => readback.Velocity;
+        float[] diagnosticsPressureCache => readback.Pressure;
+        float[] diagnosticsDivergenceCache => readback.Divergence;
 
         public bool TryGetDiagnostics(out RotatingMachineryDiagnostics value)
         {
@@ -140,6 +138,29 @@ namespace AeroFlow.Sim3D.RotatingMachinery
         }
 
         public void Pause() { isPaused = true; }
+
+        public void ResetForModelChange()
+        {
+            Pause();
+            if (isInitialized && initializedSize == GridSize)
+            {
+                int count = initializedSize.x * initializedSize.y * initializedSize.z;
+                if (gridVelocity != null) gridVelocity.SetData(new Vector3[count]);
+                if (gridVelocityTmp != null) gridVelocityTmp.SetData(new Vector3[count]);
+                if (gridPressure != null) gridPressure.SetData(new float[count]);
+                if (gridPressureTmp != null) gridPressureTmp.SetData(new float[count]);
+                if (gridDivergence != null) gridDivergence.SetData(new float[count]);
+                if (obstacleMaskBuffer != null) obstacleMaskBuffer.SetData(new int[count]);
+                if (obstacleVelocityBuffer != null) obstacleVelocityBuffer.SetData(new Vector3[count]);
+            }
+            if (obstacleMaskCache != null) System.Array.Clear(obstacleMaskCache, 0, obstacleMaskCache.Length);
+            obstacleVelocityCache = null;
+            hasObstacleMaskSignature = false;
+            cachedPartRegistry = null;
+            cachedPartRegistryRoot = null;
+            diagnostics = default;
+            InvalidateDiagnostics();
+        }
 
         public Bounds GetDomainBounds()
         {
@@ -167,7 +188,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
         public void InitializeIfNeeded()
         {
             int gridCount = gridSizeX * gridSizeY * gridSizeZ;
-            if (isInitialized && gridCount == initializedGridCount) return;
+            if (isInitialized && GridSize == initializedSize) return;
 
             if (machineryShader == null)
             {
@@ -198,7 +219,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             advectParticlesKernel = machineryShader.FindKernel("AdvectParticles");
 
             BindBuffers();
-            initializedGridCount = gridCount;
+            initializedSize = GridSize;
             isInitialized = true;
 
             gridVelocity.SetData(new Vector3[gridCount]);
@@ -234,7 +255,9 @@ namespace AeroFlow.Sim3D.RotatingMachinery
 
         void RunSimulationFrame(float frameTime)
         {
-            if (!isInitialized || isPaused) return;
+            if (isPaused) return;
+            if (GridSize != initializedSize) InitializeIfNeeded();
+            if (!isInitialized) return;
             float clampedFrameTime = Mathf.Min(frameTime, 0.05f);
             float timeStep = clampedFrameTime / Mathf.Max(1, settings.iterationsPerFrame) * settings.timeScale;
             currentStepTime = timeStep;
@@ -274,7 +297,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             machineryShader.SetInt("gridCount", gridCount);
             machineryShader.SetInt("particleCount", 0);
             machineryShader.SetFloat("deltaTime", safeDt);
-            machineryShader.SetFloat("viscosity", Mathf.Max(settings.dynamicViscosity, 1e-6f));
+            machineryShader.SetFloat("viscosity", Mathf.Max(settings.dynamicViscosity, 1e-6f) / (Mathf.Max(settings.fluidDensity, 1e-4f) * Mathf.Max(1, diffusionIterations)));
             machineryShader.SetFloat("velocityDamping", velocityDamping);
             machineryShader.SetFloat("inletVelocity", Mathf.Max(settings.inletVelocity, 0f));
             machineryShader.SetFloat("turbulenceIntensity", Mathf.Clamp01(settings.turbulenceIntensity * 0.01f));
@@ -324,14 +347,13 @@ namespace AeroFlow.Sim3D.RotatingMachinery
 
             ComputeHelper.Dispatch(machineryShader, gridSizeX, gridSizeY, gridSizeZ, projectKernel);
 
-            if (Time.time >= nextDiagnosticsTime)
+            if (!readback.Pending && Time.time >= nextDiagnosticsTime)
             {
-                UpdateDiagnostics();
+                RequestDiagnostics(safeDt);
                 nextDiagnosticsTime = Time.time + 0.35f;
             }
 
             ApplyVisualizationState();
-            OnSimulationCompleted?.Invoke();
         }
 
         public Vector3 ResolveFlowDirection()
@@ -391,10 +413,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             if (gridCount <= 0)
                 return false;
 
-            if (diagnosticsVelocityCache == null || diagnosticsVelocityCache.Length != gridCount)
-                diagnosticsVelocityCache = new Vector3[gridCount];
-
-            gridVelocity.GetData(diagnosticsVelocityCache);
+            if (diagnosticsVelocityCache == null || diagnosticsVelocityCache.Length != gridCount) return false;
             velocities = diagnosticsVelocityCache;
             return true;
         }
@@ -770,41 +789,19 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             return WindTunnelSimulation3D.VisualizationStreamlines;
         }
 
-        void UpdateDiagnostics()
+        void RequestDiagnostics(float dt)
         {
-            if (gridVelocity == null || gridPressure == null || gridDivergence == null) return;
-            int gridCount = gridSizeX * gridSizeY * gridSizeZ;
-            if (gridCount <= 0) return;
+            // Measure residual divergence after projection without clearing its pressure.
+            machineryShader.SetInt("preservePressure", 1);
+            ComputeHelper.Dispatch(machineryShader, gridSizeX, gridSizeY, gridSizeZ, divergenceKernel);
+            machineryShader.SetInt("preservePressure", 0);
+            readback.Request(gridVelocity, gridPressure, gridDivergence, Mathf.Max(settings.fluidDensity, 1e-4f), dt, ComputeDiagnosticsFromCache);
+        }
 
-            if (diagnosticsVelocityCache == null || diagnosticsVelocityCache.Length != gridCount)
-                diagnosticsVelocityCache = new Vector3[gridCount];
-            if (diagnosticsPressureCache == null || diagnosticsPressureCache.Length != gridCount)
-                diagnosticsPressureCache = new float[gridCount];
-            if (diagnosticsDivergenceCache == null || diagnosticsDivergenceCache.Length != gridCount)
-                diagnosticsDivergenceCache = new float[gridCount];
-
-            if (!diagnosticsPending)
-            {
-                velReq = UnityEngine.Rendering.AsyncGPUReadback.Request(gridVelocity);
-                pReq = UnityEngine.Rendering.AsyncGPUReadback.Request(gridPressure);
-                divReq = UnityEngine.Rendering.AsyncGPUReadback.Request(gridDivergence);
-                diagnosticsPending = true;
-                return;
-            }
-
-            if (!velReq.done || !pReq.done || !divReq.done)
-            {
-                return;
-            }
-
-            diagnosticsPending = false;
-            
-            if (velReq.hasError || pReq.hasError || divReq.hasError) return;
-
-            velReq.GetData<Vector3>().CopyTo(diagnosticsVelocityCache);
-            pReq.GetData<float>().CopyTo(diagnosticsPressureCache);
-            divReq.GetData<float>().CopyTo(diagnosticsDivergenceCache);
-
+        void ComputeDiagnosticsFromCache()
+        {
+            if (GridSize != initializedSize) return;
+            int gridCount = diagnosticsVelocityCache.Length;
             float sumSpeed = 0f, maxSpeed = 0f, sumAbsDiv = 0f;
             float sumSwirl = 0f;
             int swirlCount = 0;
@@ -853,8 +850,6 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             float inletP = AveragePressureOnPlane(primaryAxis, inletPlane);
             float outletP = AveragePressureOnPlane(primaryAxis, outletPlane);
             float pressureDrop = inletP - outletP;
-            if (Mathf.Abs(pressureDrop) < 1e-5f)
-                pressureDrop = Mathf.Max(0.5f * settings.fluidDensity * meanVelocity * meanVelocity * 0.02f, 0.1f);
 
             // Wall shear (approximate)
             float wallShear = Mathf.Max(settings.dynamicViscosity, 1e-6f) * meanVelocity * 0.5f
@@ -865,7 +860,8 @@ namespace AeroFlow.Sim3D.RotatingMachinery
 
             // Torque estimate: T = ΔP * Q / ω
             // Where Q ≈ V_mean * A_inlet
-            float inletArea = lastBoundsSize.y * lastBoundsSize.z;
+            float inletArea = primaryAxis == 0 ? lastBoundsSize.y * lastBoundsSize.z
+                : primaryAxis == 1 ? lastBoundsSize.x * lastBoundsSize.z : lastBoundsSize.x * lastBoundsSize.y;
             float flowRate = meanVelocity * inletArea;
             float torque = Mathf.Abs(angularVelocityRadS) > 1e-3f
                 ? Mathf.Abs(pressureDrop) * flowRate / Mathf.Abs(angularVelocityRadS)
@@ -882,12 +878,8 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             string energyDirection = extractsEnergy ? "Energy extracted from fluid" : "Energy transferred to fluid";
             string applicationLabel = GetApplicationLabel(settings.applicationType);
 
-            // Efficiency: η = (ΔP * Q) / (T * ω) — for turbines this is useful
-            // For a fan/impeller, η = ΔP * Q / P_input
-            // We'll use: η = useful work / total kinetic energy transfer
-            float kineticPower = 0.5f * settings.fluidDensity * flowRate * meanVelocity * meanVelocity;
-            float efficiency = kineticPower > 1e-6f ? Mathf.Clamp01(Mathf.Abs(pressureDrop) * Mathf.Abs(flowRate) / Mathf.Max(power, 1e-6f)) : 0f;
-
+            // Torque is derived from hydraulic power. Efficiency requires
+            // independent shaft power, otherwise the ratio is always one.
             // Machine Reynolds: Re = ω * R² / ν
             float machineRe = Mathf.Abs(angularVelocityRadS) * settings.rotatingZoneRadius * settings.rotatingZoneRadius
                             / Mathf.Max(settings.dynamicViscosity / Mathf.Max(settings.fluidDensity, 1e-4f), 1e-8f);
@@ -902,7 +894,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
                 divergenceL1 = sumAbsDiv / Mathf.Max(gridCount, 1),
                 torque = torque,
                 power = power,
-                efficiency = efficiency,
+                efficiencyValid = false,
                 angularVelocityRadS = angularVelocityRadS,
                 machineReynolds = machineRe,
                 meanSwirl = meanSwirl,
@@ -911,6 +903,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
                 energyDirection = energyDirection,
                 applicationLabel = applicationLabel
             };
+            OnSimulationCompleted?.Invoke();
         }
 
         public void ApplyPreset(RotatoryApplicationType preset)
@@ -1099,8 +1092,17 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             (a, b) = (b, a);
         }
 
+        void InvalidateDiagnostics()
+        {
+            readback.Cancel();
+            readback = new GridDiagnosticsReadback();
+            diagnostics.valid = false;
+            nextDiagnosticsTime = 0f;
+        }
+
         void ReleaseBuffers()
         {
+            InvalidateDiagnostics();
             ComputeHelper.Release(gridVelocity, gridVelocityTmp, gridPressure, gridPressureTmp,
                 gridDivergence, obstacleMaskBuffer, obstacleVelocityBuffer);
             gridVelocity = gridVelocityTmp = null;

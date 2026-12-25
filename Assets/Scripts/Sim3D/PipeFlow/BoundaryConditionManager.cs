@@ -85,6 +85,14 @@ namespace AeroFlow.Sim3D.PipeFlow
             OnAssignmentsChanged?.Invoke();
         }
 
+        public void ClearForModelChange()
+        {
+            ClearCaps();
+            assignments.Clear();
+            CancelPicking();
+            OnAssignmentsChanged?.Invoke();
+        }
+
         // ───── Assignment ─────
 
         public void SetBoundaryType(int index, BoundaryType type)
@@ -415,7 +423,7 @@ namespace AeroFlow.Sim3D.PipeFlow
         {
             if (matsCreated) return;
             matsCreated = true;
-            Shader sh = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+            Shader sh = AeroFlow.Rendering.RuntimeShaderResolver.FindSimpleUnlitShader();
             capMats[0] = MakeMat(sh, unassignedColor);
             capMats[1] = MakeMat(sh, inletColor);
             capMats[2] = MakeMat(sh, outletColor);

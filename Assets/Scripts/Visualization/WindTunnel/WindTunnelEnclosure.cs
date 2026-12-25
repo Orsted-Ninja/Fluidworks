@@ -7,6 +7,7 @@ namespace AeroFlow.Visualization
     public class WindTunnelEnclosure : MonoBehaviour
     {
         [Header("Frame")]
+        public bool showFrame = true;
         [Range(0.002f, 0.06f)] public float edgeWidthFraction = 0.005f;
         public Color edgeTint = new Color(0.12f, 0.28f, 0.38f, 1f);
         [Range(0f, 2f)] public float edgeBrightness = 0.65f;
@@ -91,7 +92,8 @@ namespace AeroFlow.Visualization
                 length = Mathf.Clamp(floorLength * 1.02f, floorLength, length);
             }
 
-            float edge = edgeWidthFraction * Mathf.Max(length, Mathf.Max(width, height));
+            // Avoid scaling frame thickness with tunnel length on elongated domains.
+            float edge = edgeWidthFraction * Mathf.Min(width, height);
 
             float halfLength = length * 0.5f;
             float halfWidth = width * 0.5f;
@@ -111,7 +113,7 @@ namespace AeroFlow.Visualization
 
             root.transform.localPosition = upAxis * verticalCenterOffset;
 
-            BuildFrame(flowAxis, sideAxis, upAxis, halfLength, halfWidth, halfHeight, edge);
+            if (showFrame) BuildFrame(flowAxis, sideAxis, upAxis, halfLength, halfWidth, halfHeight, edge);
 
             if (showGlass)
             {
@@ -242,22 +244,14 @@ namespace AeroFlow.Visualization
 
         void EnsureMaterials()
         {
-            edgeMaterial = CreateUnlitMaterial(ScaleColor(edgeTint, edgeBrightness));
+            Color frameColor = ScaleColor(edgeTint, edgeBrightness);
+            frameColor.a *= 0.22f;
+            edgeMaterial = CreateTransparentMaterial(frameColor, 0f);
             glassMaterial = CreateTransparentMaterial(glassTint, 0.12f);
             inletMaterial = CreatePortalMaterial(inletTint, new Color(0.22f, 0.72f, 0.95f, 0.22f));
             outletMaterial = CreatePortalMaterial(outletTint, new Color(0.95f, 0.55f, 0.25f, 0.18f));
             floorMaterial = CreateFloorMaterial();
             guideMaterial = CreateTransparentMaterial(guideTint, 0f);
-        }
-
-        Material CreateUnlitMaterial(Color color)
-        {
-            var shader = RuntimeShaderResolver.FindSimpleUnlitShader();
-            if (shader == null) return new Material(Shader.Find("Hidden/InternalErrorShader"));
-            var material = new Material(shader) { hideFlags = HideFlags.DontSave };
-            if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", color);
-            if (material.HasProperty("_Color")) material.SetColor("_Color", color);
-            return material;
         }
 
         Material CreateTransparentMaterial(Color color, float smoothness)
@@ -267,6 +261,12 @@ namespace AeroFlow.Visualization
             var material = new Material(shader) { hideFlags = HideFlags.DontSave };
             if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", color);
             if (material.HasProperty("_Color")) material.SetColor("_Color", color);
+            if (material.HasProperty("_Mode"))
+            {
+                material.SetFloat("_Mode", 2f);
+                material.SetOverrideTag("RenderType", "Transparent");
+                material.EnableKeyword("_ALPHABLEND_ON");
+            }
             if (material.HasProperty("_Surface")) material.SetFloat("_Surface", 1f);
             if (material.HasProperty("_Blend")) material.SetFloat("_Blend", 0f);
             if (material.HasProperty("_SrcBlend")) material.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);

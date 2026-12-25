@@ -49,6 +49,8 @@ namespace AeroFlow.UI
             {
                 float newWidth = _fromRightOrBottom ? _startSize - diff.x : _startSize + diff.x;
                 newWidth = Mathf.Clamp(newWidth, 100f, 600f);
+                // User resizing overrides responsive default limits.
+                _targetPanel.style.maxWidth = 600f;
                 _targetPanel.style.width = newWidth;
             }
             else

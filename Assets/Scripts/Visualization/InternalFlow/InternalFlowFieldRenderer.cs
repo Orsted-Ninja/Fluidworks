@@ -15,7 +15,7 @@ namespace AeroFlow.Visualization
         public RotatingMachinerySimulation3D machinerySimulation;
 
         [Header("Quality")]
-        [Range(12, 220)] public int lineCount = 96;
+        [Range(12, 220)] public int lineCount = 72;
         [Range(32, 320)] public int pointsPerLine = 220;
         [Range(0.01f, 0.25f)] public float stepLength = 0.028f;
         [Range(0.03f, 0.30f)] public float updateInterval = 0.10f;
@@ -65,7 +65,7 @@ namespace AeroFlow.Visualization
 
             bool pipeActive = pipeSimulation != null && pipeSimulation.isActiveAndEnabled;
             bool machineryActive = machinerySimulation != null && machinerySimulation.isActiveAndEnabled;
-            if (!pipeActive && !machineryActive)
+            if (!machineryActive && (!pipeActive || GetComponent<InternalAeroRevamp>()?.isActiveAndEnabled == true))
             {
                 activeMode = string.Empty;
                 SetLinesVisible(false);
@@ -226,7 +226,9 @@ namespace AeroFlow.Visualization
                 out int sizeZ);
 
             float inletSpeed = Mathf.Max(0.2f, simulation.settings.inletVelocity);
-            float speedScale = Mathf.Max(0.5f, inletSpeed * 1.10f);
+            float speedScale = Mathf.Max(0.5f, inletSpeed * 1.5f);
+            if (simulation.TryGetDiagnostics(out var rotorMetrics) && rotorMetrics.valid)
+                speedScale = Mathf.Max(speedScale, rotorMetrics.maxVelocity);
             float flowExtent = Vector3.Dot(domain.size, Abs(flowDir));
             float rotorThickness = Mathf.Max(ProjectSizeAlong(rotorBounds, flowDir), 0.02f);
             Vector3 wakeCenter = rotorBounds.center + flowDir * simulation.settings.rotatingZoneAxisOffset;
@@ -400,11 +402,12 @@ namespace AeroFlow.Visualization
                 Vector3 k1 = sampleVelocity(position);
                 float speed = k1.magnitude;
                 speedSum += speed;
-                if (speed < inletSpeed * 0.03f && used > 12)
+                if (speed < 1e-4f || (speed < inletSpeed * 0.03f && used > 12))
                     break;
 
                 float dt = stepLength / Mathf.Max(speed, 0.1f);
                 Vector3 midpoint = position + k1 * (dt * 0.5f);
+                if (!contains(midpoint) || !domain.Contains(midpoint)) break;
                 Vector3 k2 = sampleVelocity(midpoint);
                 Vector3 next = position + k2 * dt;
                 if (!float.IsFinite(next.x) || !float.IsFinite(next.y) || !float.IsFinite(next.z))
@@ -432,7 +435,7 @@ namespace AeroFlow.Visualization
             Color baseColor = velocityGradient.Evaluate(speedT);
             line.startColor = new Color(baseColor.r, baseColor.g, baseColor.b, 0.92f);
             line.endColor = new Color(baseColor.r * 0.78f, baseColor.g * 0.84f, baseColor.b * 0.90f, 0.20f);
-            line.widthMultiplier = Mathf.Lerp(lineWidth * 0.90f, lineWidth * 1.18f, speedT);
+            line.widthMultiplier = Mathf.Lerp(lineWidth * 0.16f, lineWidth * 0.24f, speedT);
         }
 
         private Vector3 SamplePipeVelocity(
@@ -520,6 +523,10 @@ namespace AeroFlow.Visualization
             int sizeY,
             int sizeZ)
         {
+            // A resolved snapshot already contains rotor-induced swirl.
+            if (hasSnapshot)
+                return TrySampleGrid(position, velocities, origin, cellSize, sizeX, sizeY, sizeZ, out var resolved)
+                    ? resolved : Vector3.zero;
             Vector3 baseVelocity = SampleMachineryVelocity(
                 simulation,
                 position,
@@ -684,20 +691,14 @@ namespace AeroFlow.Visualization
                 line.numCornerVertices = 6;
                 line.numCapVertices = 3;
                 line.material = lineMaterial;
-                line.startWidth = lineWidth;
-                line.endWidth = lineWidth * 0.45f;
+                line.widthCurve = AnimationCurve.Linear(0f, 1f, 1f, 0.7f);
                 line.positionCount = 0;
                 line.enabled = false;
                 lines.Add(line);
             }
 
-            for (int i = 0; i < lines.Count; i++)
-            {
-                if (lines[i] == null)
-                    continue;
-                lines[i].startWidth = lineWidth;
-                lines[i].endWidth = lineWidth * 0.45f;
-            }
+            for (int i = desiredCount; i < lines.Count; i++)
+                if (lines[i] != null) lines[i].positionCount = 0;
         }
 
         private void DrawMachineryPlaneStreamlines(
@@ -817,9 +818,9 @@ namespace AeroFlow.Visualization
                 if (lineMaterial.HasProperty("_AlphaClip")) lineMaterial.SetFloat("_AlphaClip", 0f);
                 if (lineMaterial.HasProperty("_SrcBlend")) lineMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
                 if (lineMaterial.HasProperty("_DstBlend")) lineMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-                if (lineMaterial.HasProperty("_DashCount")) lineMaterial.SetFloat("_DashCount", 28f);
+                if (lineMaterial.HasProperty("_DashCount")) lineMaterial.SetFloat("_DashCount", 8f);
                 if (lineMaterial.HasProperty("_DashRatio")) lineMaterial.SetFloat("_DashRatio", 0.52f);
-                if (lineMaterial.HasProperty("_FlowSpeed")) lineMaterial.SetFloat("_FlowSpeed", 2.8f);
+                if (lineMaterial.HasProperty("_FlowSpeed")) lineMaterial.SetFloat("_FlowSpeed", 1.35f);
                 if (lineMaterial.HasProperty("_GlowIntensity")) lineMaterial.SetFloat("_GlowIntensity", 0.9f);
                 if (lineMaterial.HasProperty("_FadeStart")) lineMaterial.SetFloat("_FadeStart", 0.55f);
                 if (lineMaterial.HasProperty("_FadeEnd")) lineMaterial.SetFloat("_FadeEnd", 0.04f);
@@ -828,7 +829,7 @@ namespace AeroFlow.Visualization
 
             if (markerMaterial == null)
             {
-                Shader markerShader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Unlit/Color");
+                Shader markerShader = AeroFlow.Rendering.RuntimeShaderResolver.FindSimpleUnlitShader();
                 if (markerShader == null)
                 {
                     Debug.LogError("[InternalFlow] Marker shader not found.");
@@ -877,9 +878,9 @@ namespace AeroFlow.Visualization
             if (velocities == null || sizeX <= 0 || sizeY <= 0 || sizeZ <= 0)
                 return false;
 
-            float lx = (position.x - origin.x) / Mathf.Max(cellSize.x, 1e-5f);
-            float ly = (position.y - origin.y) / Mathf.Max(cellSize.y, 1e-5f);
-            float lz = (position.z - origin.z) / Mathf.Max(cellSize.z, 1e-5f);
+            float lx = (position.x - origin.x) / Mathf.Max(cellSize.x, 1e-5f) - 0.5f;
+            float ly = (position.y - origin.y) / Mathf.Max(cellSize.y, 1e-5f) - 0.5f;
+            float lz = (position.z - origin.z) / Mathf.Max(cellSize.z, 1e-5f) - 0.5f;
             lx = Mathf.Clamp(lx, 0f, sizeX - 1.001f);
             ly = Mathf.Clamp(ly, 0f, sizeY - 1.001f);
             lz = Mathf.Clamp(lz, 0f, sizeZ - 1.001f);

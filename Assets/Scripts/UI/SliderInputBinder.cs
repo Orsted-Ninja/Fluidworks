@@ -21,6 +21,14 @@ namespace AeroFlow.UI
                 return;
             }
 
+            // Unity 6 can expose the built-in editor as a plain TextField.
+            // Let the slider handle parsing and range checks in that case.
+            if (slider.Q<TextField>() != null)
+            {
+                slider.RegisterValueChangedCallback(evt => apply?.Invoke(evt.newValue));
+                return;
+            }
+            slider.showInputField = false;
             var row = EnsureNumericRow<FloatField>(slider, out Label valueLabel, out FloatField inputField);
             if (row == null || valueLabel == null || inputField == null) return;
 
@@ -76,6 +84,14 @@ namespace AeroFlow.UI
                 return;
             }
 
+            // Unity 6 can expose the built-in editor as a plain TextField.
+            // Let the slider handle parsing and range checks in that case.
+            if (slider.Q<TextField>() != null)
+            {
+                slider.RegisterValueChangedCallback(evt => apply?.Invoke(evt.newValue));
+                return;
+            }
+            slider.showInputField = false;
             var row = EnsureNumericRow<IntegerField>(slider, out Label valueLabel, out IntegerField inputField);
             if (row == null || valueLabel == null || inputField == null) return;
 

@@ -82,6 +82,7 @@ Label {
 }
 
 .sidebar {
+    background-color: rgb(14, 22, 34);
     padding: 12px;
     border-top-width: 1px;
     border-top-color: var(--line-soft);
@@ -90,13 +91,15 @@ Label {
 }
 
 .sidebar.left {
-    width: 240px;
+    width: 20%;
+    max-width: 240px;
     border-right-width: 1px;
     border-right-color: var(--line-soft);
 }
 
 .sidebar.right {
-    width: 420px;
+    width: 34%;
+    max-width: 420px;
     border-left-width: 1px;
     border-left-color: var(--line-soft);
 }
@@ -439,6 +442,7 @@ Label {
 
 /* === CONSOLE === */
 .console {
+    overflow: hidden;
     flex-shrink: 0;
     border-top-width: 1px;
     border-top-color: var(--line-soft);
@@ -591,7 +595,7 @@ Label {
 
 #project-tree {
     flex-grow: 1;
-    min-height: 0;
+    min-height: 200px;
 }
 
 #project-tree .unity-tree-view__item {
@@ -1358,3 +1362,34 @@ DropdownField .unity-base-popup-field__arrow {
 .resizer--active .resizer-handle {
     background-color: var(--cyan-hot);
 }
+
+/* Built-in studies and live solver readout */
+.study-launch {
+    background-color: rgb(11, 46, 64);
+    border-color: rgb(32, 116, 143);
+    border-radius: 6px;
+    margin: 5px 0 0 0;
+    min-height: 36px;
+    color: rgb(210, 245, 252);
+    -unity-text-align: middle-left;
+    padding-left: 12px;
+    font-size: 13px;
+}
+.study-launch:hover { background-color: rgb(17, 83, 106); }
+.study-loading { color: rgb(126, 218, 235); white-space: normal; font-size: 12px; }
+#study-readout {
+    position: absolute;
+    left: 10px;
+    top: 10px;
+    right: 10px;
+    padding: 7px 10px;
+    background-color: rgba(8, 19, 30, 0.94);
+    border-left-width: 3px;
+    border-left-color: rgb(49, 194, 222);
+    border-radius: 4px;
+}
+#study-title { font-size: 11px; color: rgb(99, 214, 236); -unity-font-style: bold; white-space: normal; }
+#study-values { font-size: 12px; color: rgb(232, 242, 252); white-space: normal; }
+#study-tools { position: absolute; left: 10px; bottom: 8px; flex-direction: row; flex-wrap: wrap; }
+#study-tools Button { font-size: 12px; background-color: rgb(15, 42, 60); margin-right: 4px; }
+#study-tools Button:hover { background-color: rgb(20, 87, 111); }
