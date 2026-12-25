@@ -63,6 +63,13 @@ namespace AeroFlow.Physics
             return sample.valid;
         }
 
+        public void InvalidateSample()
+        {
+            valid = false;
+            latestSample = default;
+            nextSampleTime = 0f;
+        }
+
         private void Update()
         {
             if (Time.time < nextSampleTime) return;
@@ -93,7 +100,7 @@ namespace AeroFlow.Physics
             latestSample = default;
 
             WindTunnelSimulation3D wind = FindAnyObjectByType<WindTunnelSimulation3D>();
-            if (wind == null) return;
+            if (wind == null || !wind.isActiveAndEnabled) return;
 
             GameObject loadedModel = RuntimeModelLookup.GetLoadedModel();
             if (loadedModel == null) return;

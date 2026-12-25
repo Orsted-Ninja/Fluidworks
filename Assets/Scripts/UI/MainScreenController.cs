@@ -296,11 +296,6 @@ namespace AeroFlow.UI
                 {
                     string resolved = ResolveViewKey(viewKey);
                     _activePanelKey = resolved;
-                    if (resolved != "results")
-                    {
-                        var sim = SimulationManager.Instance != null ? SimulationManager.Instance : FindAnyObjectByType<SimulationManager>();
-                        sim?.SetLiveResultsComputationEnabled(false);
-                    }
                     ShowAndBindPropertiesView(resolved);
                 };
             }
@@ -470,9 +465,10 @@ namespace AeroFlow.UI
                 var pipeSimulation = FindAnyObjectByType<PipeFlowSimulation3D>();
                 if (pipeSimulation != null) pipeSimulation.ResetForModelChange();
                 var boundaryManager = FindAnyObjectByType<BoundaryConditionManager>();
+                if (boundaryManager == null && pipeSimulation != null)
+                    boundaryManager = pipeSimulation.gameObject.AddComponent<BoundaryConditionManager>();
                 if (boundaryManager != null)
                 {
-                    boundaryManager.ClearForModelChange();
                     boundaryManager.DetectOpenings();
                     if (pipeSimulation != null)
                     {
@@ -988,7 +984,7 @@ namespace AeroFlow.UI
             if (sim3D != null) sim3D.Play();
 
             var windSim = FindAnyObjectByType<WindTunnelSimulation3D>();
-            if (windSim != null) windSim.Play();
+            if (windSim != null && windSim.isActiveAndEnabled) windSim.Play();
 
             var pipeSim = FindAnyObjectByType<PipeFlowSimulation3D>();
             if (pipeSim != null) pipeSim.Play();
@@ -1031,7 +1027,7 @@ namespace AeroFlow.UI
         public void LoadWindTunnel()
         {
             if (_isLoadingEnv) return;
-            if (_currentTemplateId == WorkflowTemplateCatalog.FreeSurface)
+            if (_currentTemplateId == WorkflowTemplateCatalog.FreeSurface || _currentTemplateId == WorkflowTemplateCatalog.InternalFlow || _currentTemplateId == WorkflowTemplateCatalog.RotatingMachinery)
             {
                 _currentTemplateId = WorkflowTemplateCatalog.ExternalAero;
             }
@@ -1060,6 +1056,7 @@ namespace AeroFlow.UI
 
         private System.Collections.IEnumerator LoadEnvironmentAsync(string targetSceneName)
         {
+            ConfigureLoaderForTemplate(_currentTemplateId);
             _isLoadingEnv = true;
 
             // Unload the old scene if one exists
@@ -1356,7 +1353,12 @@ namespace AeroFlow.UI
             _propertiesPanelController?.SetWorkflowTemplateInfo(def.title, def.summary, def.outputs);
             UpdateLoadPromptForTemplate(_currentTemplateId, def.title);
             ConfigureLoaderForTemplate(_currentTemplateId);
-            EnsureRecommendedSceneLoaded(def.recommendedScene);
+            // The three workflows share a scene but require different solver components.
+            if (_currentEnvScene == def.recommendedScene && !_isLoadingEnv)
+                StartCoroutine(LoadEnvironmentAsync(def.recommendedScene));
+            else
+                EnsureRecommendedSceneLoaded(def.recommendedScene);
+            if (_isLoadingEnv) return;
             ConfigureSceneSimulationComponentsForTemplate();
 
             var wind = FindAnyObjectByType<WindTunnelSimulation3D>();
@@ -1393,9 +1395,9 @@ namespace AeroFlow.UI
             if (loader == null) return;
 
             loader.autoRegisterParts = templateId != WorkflowTemplateCatalog.FreeSurface;
-            loader.autoAddMovablePartComponents = templateId == WorkflowTemplateCatalog.FsiLite || templateId == WorkflowTemplateCatalog.RotatingMachinery;
+            loader.autoAddMovablePartComponents = templateId == WorkflowTemplateCatalog.FsiLite; // A prescribed shaft must not also be a free rigid body.
             loader.autoConfigurePartMotion = templateId == WorkflowTemplateCatalog.RotatingMachinery;
-            loader.autoSegmentSingleMeshModels = templateId == WorkflowTemplateCatalog.RotatoryMode;
+            loader.autoSegmentSingleMeshModels = false; // Preserve the original mesh and pivots.
             loader.promptForSimulationModel = false;
         }
 
@@ -1802,11 +1804,6 @@ namespace AeroFlow.UI
             _activePanelKey = resolved;
             _propertiesPanelVisible = true;
             ApplyWindowPanelVisibility();
-            if (resolved != "results")
-            {
-                var sim = SimulationManager.Instance != null ? SimulationManager.Instance : FindAnyObjectByType<SimulationManager>();
-                sim?.SetLiveResultsComputationEnabled(false);
-            }
             ShowAndBindPropertiesView(resolved);
         }
 
@@ -2041,11 +2038,11 @@ namespace AeroFlow.UI
 
             if (isPipeFlow)
             {
-                SetLabel(_dragLabel, $"Friction Factor (f): {m.pipeFrictionFactor:F4}");
-                SetLabel(_liftLabel, $"Head Loss (m): {m.pipeHeadLoss:F3}");
+                SetLabel(_dragLabel, $"Smooth pipe f (estimate): {m.pipeFrictionFactor:F4}");
+                SetLabel(_liftLabel, $"Pressure head difference (m): {m.pipeHeadLoss:F3}");
                 SetLabel(_sideForceLabel, $"Flow Rate (m3/s): {m.pipeFlowRate:F4}");
                 SetLabel(_reynoldsLabel, $"Pipe Reynolds (Re): {m.pipeReynolds:E2}");
-                SetLabel(_pressureLabel, $"Pressure Gradient (Pa/m): {m.pipePressureGradient:F2}");
+                SetLabel(_pressureLabel, $"Pressure gradient estimate (Pa/m): {m.pipePressureGradient:F2}");
                 SetLabel(_referenceAreaLabel, "-");
                 SetLabel(_dragForceLabel, "-");
                 SetLabel(_verticalForceLabel, "-");
@@ -2060,7 +2057,7 @@ namespace AeroFlow.UI
                 SetLabel(_regimeLabel, $"Flow Regime: {m.flowRegime}");
                 SetLabel(_assessmentLabel, $"Assessment: {m.assessment}");
                 SetLabel(_qualityLabel, $"Overall Rating: {m.qualityRating}");
-                SetLabel(_scoreLabel, $"Quality Score: {m.qualityScore:P0}");
+                SetLabel(_scoreLabel, "Quality Score: N/A");
                 SetLabel(_tipsLabel, $"Suggestions: {m.qualityTips}");
 
                 SetLabel(_navierState, $"Pipe Flow Solver: {(m.navierValid ? "Active" : "Waiting")}");
@@ -2072,8 +2069,8 @@ namespace AeroFlow.UI
             }
             else if (isMachinery)
             {
-                SetLabel(_dragLabel, $"Torque (Nm): {m.machineryTorque:F2}");
-                SetLabel(_liftLabel, $"Power (W): {m.machineryPower:F1}");
+                SetLabel(_dragLabel, $"Est. torque (Nm): {m.machineryTorque:F2}");
+                SetLabel(_liftLabel, $"Est. power (W): {m.machineryPower:F1}");
                 SetLabel(_sideForceLabel, m.machineryEfficiencyValid ? $"Efficiency: {m.machineryEfficiency:P1}" : "Efficiency: N/A");
                 SetLabel(_reynoldsLabel, $"Machine Re: {m.reynolds:E2}");
                 SetLabel(_pressureLabel, $"Angular Velocity (rad/s): {m.machineryAngularVelocity:F2}");
@@ -2103,8 +2100,8 @@ namespace AeroFlow.UI
             }
             else if (!isDamBreak)
             {
-                SetLabel(_dragLabel, $"Cd (Drag):  {m.drag:F4}");
-                SetLabel(_liftLabel, $"Cl (Lift):  {m.lift:F4}");
+                SetLabel(_dragLabel, $"Estimated Cd:  {m.drag:F4}");
+                SetLabel(_liftLabel, $"Estimated Cl:  {m.lift:F4}");
                 SetLabel(_sideForceLabel, $"Cs (Side):  {m.sideForceCoeff:F4}");
                 SetLabel(_reynoldsLabel, $"Reynolds:  {m.reynolds:E2}");
                 SetLabel(_pressureLabel, $"Dynamic Pressure:  {m.pressure:F0} Pa");
@@ -2122,7 +2119,7 @@ namespace AeroFlow.UI
                 SetLabel(_regimeLabel, $"Regime: {m.flowRegime}");
                 SetLabel(_assessmentLabel, $"Assessment: {m.assessment}");
                 SetLabel(_qualityLabel, $"Rating: {m.qualityRating}");
-                SetLabel(_scoreLabel, $"Score: {m.qualityScore:P0}");
+                SetLabel(_scoreLabel, "Quality Score: N/A");
                 SetLabel(_tipsLabel, $"Tips: {m.qualityTips}");
 
                 SetLabel(_navierState, $"Navier-Stokes Grid: {(m.navierValid ? "Active" : "Waiting")}");

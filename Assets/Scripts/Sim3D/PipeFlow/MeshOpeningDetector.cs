@@ -50,7 +50,7 @@ namespace AeroFlow.Sim3D.PipeFlow
             foreach (var mf in meshFilters)
             {
                 Mesh mesh = mf.sharedMesh;
-                if (mesh == null) continue;
+                if (mesh == null || !mesh.isReadable || mf.GetComponentInParent<AeroFlow.Core.RuntimeSimulationProxy>() != null) continue;
 
                 Vector3[] localVerts = mesh.vertices;
                 Transform t = mf.transform;
@@ -86,8 +86,8 @@ namespace AeroFlow.Sim3D.PipeFlow
 
             // Build edge map: edge → triangle count
             // An edge used by exactly 1 triangle is a boundary edge (open edge)
-            var edgeCount = new Dictionary<long, int>();
-            var edgeToVerts = new Dictionary<long, (int a, int b)>();
+            var edgeCount = new Dictionary<(int, int), int>();
+            var edgeToVerts = new Dictionary<(int, int), (int a, int b)>();
 
             int triCount = allTriangles.Count / 3;
             for (int t = 0; t < triCount; t++)
@@ -96,12 +96,54 @@ namespace AeroFlow.Sim3D.PipeFlow
                 int b = remap[allTriangles[t * 3 + 1]];
                 int c = remap[allTriangles[t * 3 + 2]];
 
+                if (a == b || a == c || b == c) continue;
                 AddEdge(edgeCount, edgeToVerts, a, b);
                 AddEdge(edgeCount, edgeToVerts, b, c);
                 AddEdge(edgeCount, edgeToVerts, c, a);
             }
 
-            // Collect boundary edges (used by exactly 1 triangle)
+            var rims = FindCircularRims(welded, edgeCount, edgeToVerts);
+            if (rims.Count >= 2) return rims;
+
+            // A solid wall with an annular end face has no open edges.
+            // Only accept a concentric inner loop on an outermost planar face.
+            var bounds = new Bounds(welded[0], Vector3.zero);
+            foreach (var vertex in welded) bounds.Encapsulate(vertex);
+            for (int axis = 0; axis < 3; axis++)
+            foreach (var extreme in new[] { bounds.min[axis], bounds.max[axis] })
+            {
+                edgeCount.Clear();
+                edgeToVerts.Clear();
+                for (int i = 0; i < allTriangles.Count; i += 3)
+                {
+                    int a = remap[allTriangles[i]], b = remap[allTriangles[i+1]], c = remap[allTriangles[i+2]];
+                    if (a == b || b == c || c == a ||
+                        Mathf.Abs(welded[a][axis] - extreme) > weldThreshold ||
+                        Mathf.Abs(welded[b][axis] - extreme) > weldThreshold ||
+                        Mathf.Abs(welded[c][axis] - extreme) > weldThreshold) continue;
+                    AddEdge(edgeCount, edgeToVerts, a, b);
+                    AddEdge(edgeCount, edgeToVerts, b, c);
+                    AddEdge(edgeCount, edgeToVerts, c, a);
+                }
+                if (edgeCount.Count == 0) continue;
+                var face = FindCircularRims(welded, edgeCount, edgeToVerts);
+                foreach (var inner in face)
+                {
+                    bool Concentric(DetectedOpening other) =>
+                        Vector3.Distance(inner.centroid, other.centroid) < inner.radius * 0.035f;
+                    if (face.Exists(o => Concentric(o) && o.radius < inner.radius) ||
+                        !face.Exists(o => Concentric(o) && o.radius > inner.radius * 1.005f) ||
+                        rims.Exists(Concentric)) continue;
+                    rims.Add(inner);
+                }
+            }
+            return rims;
+        }
+
+        static List<DetectedOpening> FindCircularRims(List<Vector3> welded, Dictionary<(int, int), int> edgeCount,
+            Dictionary<(int, int), (int a, int b)> edgeToVerts)
+        {
+            var result = new List<DetectedOpening>();
             var boundaryAdj = new Dictionary<int, List<int>>();
             foreach (var kvp in edgeCount)
             {
@@ -149,7 +191,7 @@ namespace AeroFlow.Sim3D.PipeFlow
                     }
                 }
 
-                if (loop.Count >= MinLoopVertices)
+                if (loop.Count >= MinLoopVertices && loop.TrueForAll(v => boundaryAdj[v].Count == 2))
                     loops.Add(loop);
             }
 
@@ -221,7 +263,9 @@ namespace AeroFlow.Sim3D.PipeFlow
             // Sort by distance from model center (most distant first = more likely pipe ends)
             if (result.Count > 1)
             {
-                Vector3 modelCenter = ComputeModelCenter(model);
+                Vector3 modelCenter = Vector3.zero;
+                foreach (var point in welded) modelCenter += point;
+                modelCenter /= welded.Count;
                 result.Sort((a, b) =>
                 {
                     float da = Vector3.Distance(a.centroid, modelCenter);
@@ -236,9 +280,9 @@ namespace AeroFlow.Sim3D.PipeFlow
 
         // ----- Helpers -----
 
-        static void AddEdge(Dictionary<long, int> counts, Dictionary<long, (int, int)> map, int a, int b)
+        static void AddEdge(Dictionary<(int, int), int> counts, Dictionary<(int, int), (int, int)> map, int a, int b)
         {
-            long key = EdgeKey(a, b);
+            var key = a < b ? (a, b) : (b, a);
             if (counts.ContainsKey(key))
                 counts[key]++;
             else
@@ -246,13 +290,6 @@ namespace AeroFlow.Sim3D.PipeFlow
                 counts[key] = 1;
                 map[key] = (a, b);
             }
-        }
-
-        static long EdgeKey(int a, int b)
-        {
-            int lo = Mathf.Min(a, b);
-            int hi = Mathf.Max(a, b);
-            return ((long)lo << 32) | (long)(uint)hi;
         }
 
         static float ComputeWeldThreshold(List<Vector3> verts)
@@ -389,15 +426,5 @@ namespace AeroFlow.Sim3D.PipeFlow
             return normal.normalized;
         }
 
-        static Vector3 ComputeModelCenter(GameObject model)
-        {
-            var renderers = model.GetComponentsInChildren<Renderer>(true);
-            if (renderers.Length == 0) return model.transform.position;
-
-            Bounds b = renderers[0].bounds;
-            for (int i = 1; i < renderers.Length; i++)
-                b.Encapsulate(renderers[i].bounds);
-            return b.center;
-        }
     }
 }

@@ -42,7 +42,10 @@ namespace AeroFlow.Core
                 return report;
             }
 
-            var edgeUseCounts = new Dictionary<ulong, int>(4096);
+            // Local indices repeat across meshes. Tuple hashing also avoids the
+            // severe clustering of packed consecutive indices under UInt64.GetHashCode.
+            int nonManifold = 0;
+            var edgeUseCounts = new Dictionary<(int, int), int>(4096);
             var uniqueVertices = new HashSet<long>(4096);
             int meshCount = 0;
             int totalVertices = 0;
@@ -66,6 +69,8 @@ namespace AeroFlow.Core
                 }
 
                 meshCount++;
+                edgeUseCounts.Clear();
+                uniqueVertices.Clear();
                 var vertices = mesh.vertices;
                 var normals = mesh.normals;
                 var triangles = mesh.triangles;
@@ -116,15 +121,8 @@ namespace AeroFlow.Core
                         }
                     }
                 }
-            }
-
-            int nonManifold = 0;
-            foreach (var kv in edgeUseCounts)
-            {
-                if (kv.Value > 2)
-                {
-                    nonManifold++;
-                }
+                foreach (var kv in edgeUseCounts)
+                    if (kv.Value > 2) nonManifold++;
             }
 
             report.valid = meshCount > 0;
@@ -178,11 +176,9 @@ namespace AeroFlow.Core
             return (x * 73856093L) ^ (y * 19349663L) ^ (z * 83492791L);
         }
 
-        private static void RegisterEdge(Dictionary<ulong, int> edgeUseCounts, int a, int b)
+        private static void RegisterEdge(Dictionary<(int, int), int> edgeUseCounts, int a, int b)
         {
-            uint lo = (uint)Mathf.Min(a, b);
-            uint hi = (uint)Mathf.Max(a, b);
-            ulong key = ((ulong)lo << 32) | hi;
+            var key = a < b ? (a, b) : (b, a);
             edgeUseCounts.TryGetValue(key, out int count);
             edgeUseCounts[key] = count + 1;
         }

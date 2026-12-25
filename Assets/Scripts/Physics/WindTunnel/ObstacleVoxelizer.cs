@@ -112,7 +112,7 @@ public static class ObstacleVoxelizer
             domainBounds.size.x / Mathf.Max(sizeX, 1),
             domainBounds.size.y / Mathf.Max(sizeY, 1),
             domainBounds.size.z / Mathf.Max(sizeZ, 1));
-        float shellRadius = Mathf.Max(cellSize.magnitude * 0.30f, 0.008f);
+        float shellRadius = Mathf.Max(cellSize.magnitude * 0.501f, 0.008f);
         float shellRadiusSq = shellRadius * shellRadius;
 
         // Step 1: Rasterize the mesh surface as shell (1)

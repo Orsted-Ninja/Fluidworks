@@ -7,7 +7,7 @@ namespace AeroFlow.Visualization
     public class WindTunnelEnclosure : MonoBehaviour
     {
         [Header("Frame")]
-        public bool showFrame = true;
+        public bool showFrame = false;
         [Range(0.002f, 0.06f)] public float edgeWidthFraction = 0.005f;
         public Color edgeTint = new Color(0.12f, 0.28f, 0.38f, 1f);
         [Range(0f, 2f)] public float edgeBrightness = 0.65f;

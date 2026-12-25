@@ -17,7 +17,8 @@ namespace AeroFlow.Physics
         private void FixedUpdate()
         {
             if (partRegistry == null || windTunnelSimulation == null) return;
-            if (applyOnlyWhenPlaying && !Application.isPlaying) return;
+            if (!windTunnelSimulation.isActiveAndEnabled) return;
+            if (applyOnlyWhenPlaying && (!Application.isPlaying || windTunnelSimulation.IsPaused)) return;
 
             var settings = windTunnelSimulation.settings;
             float rho = Mathf.Max(settings.airDensity, 0.01f);

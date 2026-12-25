@@ -91,6 +91,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
 
         bool isPaused = true;
         bool isInitialized;
+        public float SimulatedFrameSeconds { get; private set; }
         float currentStepTime = 1f / 60f;
         RotatingMachineryDiagnostics diagnostics;
         float nextDiagnosticsTime;
@@ -180,6 +181,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
 
         void Update()
         {
+            SimulatedFrameSeconds = 0f;
             if (!isInitialized) return;
             if (!isPaused && Time.frameCount > 10)
                 RunSimulationFrame(Time.deltaTime);
@@ -318,6 +320,20 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             machineryShader.SetFloat("rotatingZoneHalfHeight", Mathf.Max(settings.rotatingZoneHalfHeight, 0.01f));
 
             // Obstacle mask for loaded rotor/blade geometry
+            SimulatedFrameSeconds += safeDt;
+            var registry = CurrentPartRegistry;
+            if (registry != null)
+            {
+                foreach (var part in registry.Parts)
+                {
+                    var motion = part.motionSettings;
+                    if (motion == null || motion.motionType != PartMotionType.ConstantRotation) continue;
+                    motion.axis = rotAxis;
+                    motion.useWorldAxis = true;
+                    motion.SetWorldPivot(domain.center + rotAxis * settings.rotatingZoneAxisOffset);
+                    motion.intensity = signedRpm;
+                }
+            }
             UpdateObstacleMaskIfNeeded(GetLoadedModelRoot(), domain, gridCount);
 
             // Dispatch solver
@@ -665,6 +681,8 @@ namespace AeroFlow.Sim3D.RotatingMachinery
                     hash = hash * 31 + Quantize(euler.y, 10f);
                     hash = hash * 31 + Quantize(euler.z, 10f);
                     hash = hash * 31 + (int)part.motionSettings.motionType;
+                    hash = hash * 31 + Quantize(part.motionSettings.intensity, 10f);
+                    hash = hash * 31 + part.motionSettings.worldPivotOverride.GetHashCode();
                     hash = hash * 31 + Quantize(part.motionSettings.axis.x, 100f);
                     hash = hash * 31 + Quantize(part.motionSettings.axis.y, 100f);
                     hash = hash * 31 + Quantize(part.motionSettings.axis.z, 100f);
@@ -803,6 +821,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             if (GridSize != initializedSize) return;
             int gridCount = diagnosticsVelocityCache.Length;
             float sumSpeed = 0f, maxSpeed = 0f, sumAbsDiv = 0f;
+            int fluidCount = 0;
             float sumSwirl = 0f;
             int swirlCount = 0;
             Vector3 rotAxis = settings.rotationAxis.sqrMagnitude > 1e-6f
@@ -816,6 +835,8 @@ namespace AeroFlow.Sim3D.RotatingMachinery
                     for (int x = 0; x < gridSizeX; x++)
                     {
                         int idx = x + gridSizeX * (y + gridSizeY * z);
+                        if (obstacleMaskCache[idx] != 0) continue;
+                        fluidCount++;
                         Vector3 v = diagnosticsVelocityCache[idx];
                         float s = v.magnitude;
                         sumSpeed += s;
@@ -838,7 +859,8 @@ namespace AeroFlow.Sim3D.RotatingMachinery
                 }
             }
 
-            float meanVelocity = sumSpeed / Mathf.Max(gridCount, 1);
+            if (fluidCount == 0) { diagnostics.valid = false; return; }
+            float meanVelocity = sumSpeed / fluidCount;
             float meanSwirl = swirlCount > 0 ? sumSwirl / swirlCount : 0f;
 
             // Pressure drop
@@ -847,8 +869,8 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             bool positiveFlow = GetAxisComponent(flowDir, primaryAxis) >= 0f;
             int inletPlane = positiveFlow ? 1 : GetAxisLength(primaryAxis) - 2;
             int outletPlane = positiveFlow ? GetAxisLength(primaryAxis) - 2 : 1;
-            float inletP = AveragePressureOnPlane(primaryAxis, inletPlane);
-            float outletP = AveragePressureOnPlane(primaryAxis, outletPlane);
+            float inletP = AveragePressureOnPlane(primaryAxis, inletPlane, out float inletFlux);
+            float outletP = AveragePressureOnPlane(primaryAxis, outletPlane, out _);
             float pressureDrop = inletP - outletP;
 
             // Wall shear (approximate)
@@ -859,10 +881,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             float angularVelocityRadS = settings.angularVelocityRPM * Mathf.PI / 30f;
 
             // Torque estimate: T = ΔP * Q / ω
-            // Where Q ≈ V_mean * A_inlet
-            float inletArea = primaryAxis == 0 ? lastBoundsSize.y * lastBoundsSize.z
-                : primaryAxis == 1 ? lastBoundsSize.x * lastBoundsSize.z : lastBoundsSize.x * lastBoundsSize.y;
-            float flowRate = meanVelocity * inletArea;
+            float flowRate = Mathf.Abs(inletFlux);
             float torque = Mathf.Abs(angularVelocityRadS) > 1e-3f
                 ? Mathf.Abs(pressureDrop) * flowRate / Mathf.Abs(angularVelocityRadS)
                 : 0f;
@@ -891,7 +910,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
                 maxVelocity = maxSpeed,
                 pressureDrop = pressureDrop,
                 wallShear = wallShear,
-                divergenceL1 = sumAbsDiv / Mathf.Max(gridCount, 1),
+                divergenceL1 = sumAbsDiv / fluidCount,
                 torque = torque,
                 power = power,
                 efficiencyValid = false,
@@ -1047,8 +1066,10 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             return lastBoundsCenter + Vector3.Scale(uv - Vector3.one * 0.5f, lastBoundsSize);
         }
 
-        float AveragePressureOnPlane(int axis, int planeIndex)
+        float AveragePressureOnPlane(int axis, int planeIndex, out float flux)
         {
+            flux = 0f;
+            float area = GetAxisComponent(lastCellSize, (axis + 1) % 3) * GetAxisComponent(lastCellSize, (axis + 2) % 3);
             float sum = 0f;
             int count = 0;
             for (int a = 0; a < GetAxisLength((axis + 1) % 3); a++)
@@ -1062,6 +1083,8 @@ namespace AeroFlow.Sim3D.RotatingMachinery
                     int idx = x + gridSizeX * (y + gridSizeY * z);
                     if (idx >= 0 && idx < diagnosticsPressureCache.Length)
                     {
+                        if (obstacleMaskCache[idx] != 0) continue;
+                        flux += GetAxisComponent(diagnosticsVelocityCache[idx], axis) * area;
                         sum += diagnosticsPressureCache[idx];
                         count++;
                     }

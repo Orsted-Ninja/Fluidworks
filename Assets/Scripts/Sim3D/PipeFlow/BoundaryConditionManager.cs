@@ -48,6 +48,8 @@ namespace AeroFlow.Sim3D.PipeFlow
         private AssignmentMode currentMode = AssignmentMode.None;
         private Texture2D pickCursor;
         private Camera mainCam;
+        private Transform detectedRoot;
+        private Matrix4x4 detectedPose;
 
         public IReadOnlyList<BoundaryAssignment> Assignments => assignments;
         public int OpeningCount => assignments.Count;
@@ -69,6 +71,8 @@ namespace AeroFlow.Sim3D.PipeFlow
                 return;
             }
 
+            detectedRoot = model.transform;
+            detectedPose = detectedRoot.localToWorldMatrix;
             var openings = MeshOpeningDetector.DetectOpenings(model);
             for (int i = 0; i < openings.Count; i++)
             {
@@ -84,16 +88,6 @@ namespace AeroFlow.Sim3D.PipeFlow
             RefreshCaps();
             OnAssignmentsChanged?.Invoke();
         }
-
-        public void ClearForModelChange()
-        {
-            ClearCaps();
-            assignments.Clear();
-            CancelPicking();
-            OnAssignmentsChanged?.Invoke();
-        }
-
-        // ───── Assignment ─────
 
         public void SetBoundaryType(int index, BoundaryType type)
         {
@@ -160,7 +154,7 @@ namespace AeroFlow.Sim3D.PipeFlow
 
         public bool HasValidFlowAssignments()
         {
-            return HasAssignedInlet() && HasAssignedOutlet();
+            return assignments.Count <= 16 && HasAssignedInlet() && HasAssignedOutlet();
         }
 
         // ───── Click-to-assign picking ─────
@@ -184,6 +178,24 @@ namespace AeroFlow.Sim3D.PipeFlow
 
         private void Update()
         {
+            if (detectedRoot != null && detectedPose != detectedRoot.localToWorldMatrix)
+            {
+                // Ports are in world space. Keep assignments attached during uniform scaling and dragging.
+                var pose = detectedRoot.localToWorldMatrix;
+                var delta = pose * detectedPose.inverse;
+                foreach (var assignment in assignments)
+                {
+                    var port = assignment.opening;
+                    port.centroid = delta.MultiplyPoint3x4(port.centroid);
+                    port.normal = delta.MultiplyVector(port.normal).normalized;
+                    port.radius *= delta.MultiplyVector(Vector3.right).magnitude;
+                    for (int i = 0; i < port.boundaryPositions.Count; i++)
+                        port.boundaryPositions[i] = delta.MultiplyPoint3x4(port.boundaryPositions[i]);
+                }
+                detectedPose = pose;
+                RefreshCaps();
+                OnAssignmentsChanged?.Invoke();
+            }
             if (currentMode == AssignmentMode.None) return;
 
             // Escape key cancels picking
@@ -209,35 +221,27 @@ namespace AeroFlow.Sim3D.PipeFlow
 
         void TryPickCap()
         {
-            if (mainCam == null) mainCam = Camera.main;
+            mainCam = Camera.main;
             if (mainCam == null) return;
 
             Ray ray = mainCam.ScreenPointToRay(Input.mousePosition);
-            RaycastHit hit;
-            if (!UnityEngine.Physics.Raycast(ray, out hit, 500f)) return;
-
-            // Find which assignment owns the clicked cap
-            GameObject hitGo = hit.collider.gameObject;
+            // Intersect both sides of each circular port, ignoring the model box.
+            int selected = -1;
+            float nearest = float.PositiveInfinity;
             for (int i = 0; i < assignments.Count; i++)
             {
-                var a = assignments[i];
-                if (a.capObject == null) continue;
-
-                // Cap is the root, collider is on the root
-                if (hitGo == a.capObject || hitGo.transform.IsChildOf(a.capObject.transform))
-                {
-                    BoundaryType assignType = currentMode == AssignmentMode.PickingInlet
-                        ? BoundaryType.Inlet
-                        : BoundaryType.Outlet;
-
-                    SetBoundaryType(i, assignType);
-                    CancelPicking();
-                    return;
-                }
+                var port = assignments[i].opening;
+                if (port == null) continue;
+                var plane = new Plane(port.normal, port.centroid);
+                if (!plane.Raycast(ray, out float distance) || distance >= nearest) continue;
+                if ((ray.GetPoint(distance) - port.centroid).sqrMagnitude > port.radius * port.radius) continue;
+                nearest = distance;
+                selected = i;
             }
+            if (selected < 0) return;
+            SetBoundaryType(selected, currentMode == AssignmentMode.PickingInlet ? BoundaryType.Inlet : BoundaryType.Outlet);
+            CancelPicking();
         }
-
-        // ───── Flash ─────
 
         public void FlashOpening(int index, float duration = 1.0f)
         {
@@ -249,7 +253,7 @@ namespace AeroFlow.Sim3D.PipeFlow
         System.Collections.IEnumerator FlashCap(GameObject cap, float dur)
         {
             if (cap == null) yield break;
-            var mr = cap.GetComponentInChildren<MeshRenderer>();
+            var mr = cap.transform.childCount > 0 ? cap.transform.GetChild(0).GetComponent<MeshRenderer>() : null;
             if (mr == null) yield break;
 
             var mat = mr.material;
@@ -259,7 +263,7 @@ namespace AeroFlow.Sim3D.PipeFlow
 
             Color flash = new Color(1f, 1f, 1f, 0.75f);
             float t = 0f;
-            while (t < dur)
+            while (t < dur && mr != null && mat != null)
             {
                 float p = Mathf.PingPong(t * 5f, 1f);
                 Color c = Color.Lerp(orig, flash, p);
@@ -268,6 +272,7 @@ namespace AeroFlow.Sim3D.PipeFlow
                 t += Time.deltaTime;
                 yield return null;
             }
+            if (mat == null) yield break;
             if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", orig);
             else if (mat.HasProperty("_Color")) mat.SetColor("_Color", orig);
         }
@@ -295,11 +300,6 @@ namespace AeroFlow.Sim3D.PipeFlow
                 {
                     capRenderer.enabled = false;
                 }
-
-                // Add a collider so raycasts can pick it
-                var mc = cap.AddComponent<MeshCollider>();
-                mc.sharedMesh = cap.GetComponent<MeshFilter>().sharedMesh;
-                mc.convex = true;
 
                 a.capObject = cap;
 

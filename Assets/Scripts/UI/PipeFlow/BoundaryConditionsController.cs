@@ -35,9 +35,35 @@ namespace AeroFlow.UI
             _outletCount = _root.Q<Label>("bc-outlet-count");
             _cancelPickBtn = _root.Q<Button>("bc-cancel-pick-button");
 
+            _openingsList?.RegisterCallback<DetachFromPanelEvent>(_ =>
+            {
+                if (_manager == null) return;
+                _manager.OnAssignmentsChanged -= OnChanged;
+                _manager.OnAssignmentModeChanged -= OnModeChanged;
+                _manager.CancelPicking();
+            });
             var detectBtn = _root.Q<Button>("bc-detect-button");
             if (detectBtn != null)
+            {
                 detectBtn.clicked += OnDetectClicked;
+                var sim = Object.FindFirstObjectByType<PipeFlowSimulation3D>();
+                if (sim != null)
+                {
+                    var refine = new Toggle("Fine grid (96 x 48 x 96)");
+                    refine.SetValueWithoutNotify(sim.gridSizeZ == 96);
+                    refine.tooltip = "Use for narrow or curved passages. Resets flow and increases GPU load.";
+                    refine.RegisterValueChangedCallback(evt =>
+                    {
+                        if (sim == null) return;
+                        sim.gridSizeX = evt.newValue ? 96 : 64;
+                        sim.gridSizeY = evt.newValue ? 48 : 32;
+                        sim.gridSizeZ = evt.newValue ? 96 : 32;
+                        sim.InvalidateBoundaryState();
+                        sim.InitializeIfNeeded();
+                    });
+                    detectBtn.parent.Insert(detectBtn.parent.IndexOf(detectBtn) + 1, refine);
+                }
+            }
 
             var assignInletBtn = _root.Q<Button>("bc-assign-inlet-button");
             if (assignInletBtn != null)
@@ -61,6 +87,12 @@ namespace AeroFlow.UI
                 }
                 UpdateWorkflowReadiness();
             }
+        }
+
+        private void Assign(int index, BoundaryType type)
+        {
+            _manager.CancelPicking();
+            _manager.SetBoundaryType(index, type);
         }
 
         private void StartPicking(AssignmentMode mode)
@@ -166,7 +198,11 @@ namespace AeroFlow.UI
             {
                 if (_manager.OpeningCount == 0)
                 {
-                    _statusLabel.text = "Click Detect to find openings";
+                    _statusLabel.text = "No open rims detected. Use an open bore mesh or click Detect again.";
+                }
+                else if (_manager.OpeningCount > 16)
+                {
+                    _statusLabel.text = "More than 16 openings. Import the bore without fittings or exterior details.";
                 }
                 else if (!ready)
                 {
@@ -208,6 +244,7 @@ namespace AeroFlow.UI
                 var row = new VisualElement();
                 row.style.flexDirection = FlexDirection.Row;
                 row.style.alignItems = Align.Center;
+                row.style.flexWrap = Wrap.Wrap;
                 row.style.marginBottom = 3;
                 row.style.paddingTop = 4;
                 row.style.paddingBottom = 4;
@@ -232,6 +269,7 @@ namespace AeroFlow.UI
 
                 var info = new VisualElement();
                 info.style.flexGrow = 1;
+                info.style.minWidth = 112;
 
                 var title = new Label($"Opening {i + 1}");
                 title.style.fontSize = 11;
@@ -286,7 +324,17 @@ namespace AeroFlow.UI
                 flashBtn.style.borderBottomRightRadius = 3;
                 flashBtn.tooltip = "Flash this opening";
                 flashBtn.clicked += () => _manager?.FlashOpening(idx);
-                row.Add(flashBtn);
+                flashBtn.text = "Find";
+                flashBtn.style.width = 38;
+                var actions = new VisualElement();
+                actions.style.flexDirection = FlexDirection.Row;
+                actions.style.flexWrap = Wrap.Wrap;
+                actions.Add(flashBtn);
+                row.Add(actions);
+                var inlet = new Button(() => Assign(idx, BoundaryType.Inlet)) { text = "Inlet" };
+                var outlet = new Button(() => Assign(idx, BoundaryType.Outlet)) { text = "Outlet" };
+                actions.Add(inlet);
+                actions.Add(outlet);
 
                 if (a.type != BoundaryType.Unassigned)
                 {
@@ -307,7 +355,7 @@ namespace AeroFlow.UI
                     clearBtn.style.borderBottomRightRadius = 3;
                     clearBtn.tooltip = "Clear assignment";
                     clearBtn.clicked += () => _manager?.SetBoundaryType(idx, BoundaryType.Unassigned);
-                    row.Add(clearBtn);
+                    actions.Add(clearBtn);
                 }
 
                 _openingsList.Add(row);

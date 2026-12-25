@@ -62,7 +62,7 @@ namespace AeroFlow.Core
             for (int i = 0; i < renderers.Length; i++)
             {
                 Renderer renderer = renderers[i];
-                if (renderer == null) continue;
+                if (!(renderer is MeshRenderer || renderer is SkinnedMeshRenderer)) continue;
                 if (renderer.GetComponentInParent<RuntimeSimulationProxy>() != null) continue;
 
                 if (!initialized)

@@ -345,7 +345,7 @@ namespace FluidWorks.Reporting
                 AppendHtmlRow(sb, "Flow Regime", m.flowRegime ?? "-");
                 AppendHtmlRow(sb, "Assessment", m.assessment ?? "-");
                 AppendHtmlRow(sb, "Overall Rating", m.qualityRating ?? "-");
-                AppendHtmlRow(sb, "Quality Score", m.simulationMode == "RotatingMachinery" ? "N/A" : $"{m.qualityScore:P0}");
+                AppendHtmlRow(sb, "Quality Score", m.qualityRating == "N/A" ? "N/A" : $"{m.qualityScore:P0}");
                 AppendHtmlRow(sb, "Suggestions", m.qualityTips ?? "-");
                 return sb.ToString();
             }
@@ -358,7 +358,7 @@ namespace FluidWorks.Reporting
                 AppendHtmlRow(sb, "Flow Regime", m.flowRegime ?? "-");
                 AppendHtmlRow(sb, "Assessment", m.assessment ?? "-");
                 AppendHtmlRow(sb, "Overall Rating", m.qualityRating ?? "-");
-                AppendHtmlRow(sb, "Quality Score", m.simulationMode == "RotatingMachinery" ? "N/A" : $"{m.qualityScore:P0}");
+                AppendHtmlRow(sb, "Quality Score", m.qualityRating == "N/A" ? "N/A" : $"{m.qualityScore:P0}");
                 AppendHtmlRow(sb, "Suggestions", m.qualityTips ?? "-");
                 return sb.ToString();
             }
@@ -376,7 +376,7 @@ namespace FluidWorks.Reporting
             AppendHtmlRow(sb, "Regime", m.flowRegime ?? "-");
             AppendHtmlRow(sb, "Assessment", m.assessment ?? "-");
             AppendHtmlRow(sb, "Rating", m.qualityRating ?? "-");
-            AppendHtmlRow(sb, "Score", $"{m.qualityScore:P0}");
+            AppendHtmlRow(sb, "Score", m.qualityRating == "N/A" ? "N/A" : $"{m.qualityScore:P0}");
             AppendHtmlRow(sb, "Suggestions", m.qualityTips ?? "-");
             return sb.ToString();
         }
@@ -389,7 +389,7 @@ namespace FluidWorks.Reporting
             AppendHtmlRow(sb, "Flow Regime", m.flowRegime ?? "-");
             AppendHtmlRow(sb, "Assessment", m.assessment ?? "-");
             AppendHtmlRow(sb, "Quality Rating", m.qualityRating ?? "-");
-            AppendHtmlRow(sb, "Quality Score", m.simulationMode == "RotatingMachinery" ? "N/A" : $"{m.qualityScore:P0}");
+            AppendHtmlRow(sb, "Quality Score", m.qualityRating == "N/A" ? "N/A" : $"{m.qualityScore:P0}");
             AppendHtmlRow(sb, "Suggestions", m.qualityTips ?? "-");
             return sb.ToString();
         }

@@ -205,7 +205,7 @@ namespace AeroFlow.UI
             var resetBtn = _root.Q<Button>("reset-sim-button");
             if (resetBtn != null && _sim != null)
             {
-                resetBtn.clicked += () => _sim.InitializeIfNeeded();
+                resetBtn.clicked += () => _sim.ResetForModelChange();
             }
 
             var reportBtn = _root.Q<Button>("generate-report-btn");

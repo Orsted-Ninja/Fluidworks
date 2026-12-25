@@ -710,9 +710,10 @@ namespace AeroFlow.Sim3D.PipeFlow
             float pressureDrop = inletPressure / inletArea - outletPressure / outletArea;
             float wallShear = EstimateWallShearStress(gridCount);
 
-            // Reynolds number (using hydraulic diameter estimate)
-            float hydraulicDiameter = detectedOpenings.Count > 0 ? 2f * detectedOpenings[0].radius : 0.5f;
-            float pipeRe = settings.fluidDensity * meanVelocity * hydraulicDiameter / Mathf.Max(settings.dynamicViscosity, 1e-6f);
+            // Equivalent circular inlet, based on bulk normal speed.
+            float hydraulicDiameter = 2f * Mathf.Sqrt(inletArea / Mathf.PI);
+            float pipeRe = settings.fluidDensity * Mathf.Abs(flowRate / inletArea) * hydraulicDiameter
+                / Mathf.Max(settings.dynamicViscosity, 1e-6f);
 
             diagnostics = new PipeFlowDiagnostics
             {

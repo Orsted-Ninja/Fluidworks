@@ -132,9 +132,7 @@ namespace AeroFlow.UI
 
             BindDropdownChoices(_motionModeDropdown, new List<string>
             {
-                "Constant Speed",
-                "Fluid-Driven Adaptive",
-                "Torque-Coupled (Future)"
+                "Constant Speed"
             });
 
             if (_applicationDropdown != null)
@@ -322,10 +320,30 @@ namespace AeroFlow.UI
                 loadModelBtn.clicked += loader.OpenFilePicker;
             }
 
+            var registry = loader != null ? loader.CurrentPartRegistry : null;
+            if (_modelTab != null && registry != null && registry.Parts.Count > 0 && _modelTab.Q("rotor-parts") == null)
+            {
+                var parts = new List<string>();
+                foreach (var part in registry.Parts) parts.Add($"{parts.Count + 1}. {part.partId}");
+                var select = new DropdownField("Component", parts, 0) { name = "rotor-parts" };
+                var rotate = new Toggle("Rotate with shaft");
+                void Refresh() => rotate.SetValueWithoutNotify(registry.Parts[select.index].motionSettings.motionType == PartMotionType.ConstantRotation);
+                select.RegisterValueChangedCallback(_ => Refresh());
+                rotate.RegisterValueChangedCallback(evt =>
+                {
+                    registry.SetPartCollection(registry.Parts[select.index], evt.newValue ?
+                        PartSegmentationCollection.RotatingBlade : PartSegmentationCollection.StaticStructure);
+                    _sim.ResetForModelChange();
+                });
+                _modelTab.Insert(0, select);
+                _modelTab.Insert(1, rotate);
+                Refresh();
+            }
+
             var resetBtn = _root.Q<Button>("reset-sim-button");
             if (resetBtn != null && _sim != null)
             {
-                resetBtn.clicked += () => _sim.InitializeIfNeeded();
+                resetBtn.clicked += () => _sim.ResetForModelChange();
             }
 
             var reportBtn = _root.Q<Button>("generate-report-btn");
@@ -459,8 +477,8 @@ namespace AeroFlow.UI
                 return;
             }
 
-            SetLabel(_resTorque, $"{diag.torque:F2} Nm");
-            SetLabel(_resPower, $"{diag.power:F1} W");
+            SetLabel(_resTorque, $"Est. {diag.torque:F2} Nm");
+            SetLabel(_resPower, $"Est. {diag.power:F1} W");
             SetLabel(_resEfficiency, diag.efficiencyValid ? $"{diag.efficiency:P1}" : "N/A");
             SetLabel(_resSwirl, $"{diag.meanSwirl:F2} m/s");
             SetLabel(_resReynolds, $"{diag.machineReynolds:F0}");
@@ -496,6 +514,7 @@ namespace AeroFlow.UI
 
         private void SyncMotionControls()
         {
+            UpdateTipSpeedRatioFromRpm();
             if (_sim == null)
             {
                 return;

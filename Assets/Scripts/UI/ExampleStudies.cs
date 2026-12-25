@@ -177,18 +177,34 @@ namespace AeroFlow.UI
             _nextStudyUpdate = Time.unscaledTime + 0.25f;
             bool pipe = _guidePipe != null && _guidePipe.isActiveAndEnabled;
             bool wind = _guideWind != null && _guideWind.isActiveAndEnabled;
-            bool visible = !_hudHidden && !_startingStudy && _exampleModel != null && (pipe || wind);
-            _studyReadout.style.display = _studyTools.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
+            bool rotor = _guideRotor != null && _guideRotor.isActiveAndEnabled;
+            bool visible = !_hudHidden && !_startingStudy && !_isLoadingEnv &&
+                (pipe || wind || rotor) && RuntimeModelLookup.GetLoadedModel() != null;
+            _studyReadout.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
+            _studyTools.style.display = visible && _exampleModel != null ? DisplayStyle.Flex : DisplayStyle.None;
             if (!visible) return;
-            string state = (pipe ? _guidePipe.IsPaused : _guideWind.IsPaused) ? "PAUSED" : "RUNNING";
+            bool paused = rotor ? _guideRotor.IsPaused : pipe ? _guidePipe.IsPaused : _guideWind.IsPaused;
+            string state = paused ? "PAUSED" : "RUNNING";
+            if (rotor)
+            {
+                _studyTitle.text = $"ROTOR   /   {state}    Setpoint  {_guideRotor.settings.angularVelocityRPM:F0} rpm";
+                _studyValues.text = _guideRotor.TryGetDiagnostics(out var data)
+                    ? $"Mean speed  {data.meanVelocity:F2} m/s     Pressure drop  {data.pressureDrop:F2} Pa"
+                    : "Waiting for the first velocity field...";
+                return;
+            }
             if (pipe)
             {
-                _studyTitle.text = $"STRAIGHT PIPE   /   {state}     Inlet  {_guidePipe.settings.inletVelocity:F1} m/s";
+                if (!_guidePipe.HasValidBoundaryAssignments()) state = "SETUP";
+                else if (_guidePipe.PipeMaskFailed) state = "CHECK MESH";
+                _studyTitle.text = $"{(_exampleModel != null ? "STRAIGHT PIPE" : "PIPE FLOW")}   /   {state}     Inlet  {_guidePipe.settings.inletVelocity:F1} m/s";
                 _studyAction.SetEnabled(_guidePipe.HasValidBoundaryAssignments());
                 if (_guidePipe.TryGetDiagnostics(out var d))
                 {
                     float inlet = Mathf.Abs(d.flowRate);
                     string gap = inlet < 1e-6f ? "n/a" : $"{100f * Mathf.Abs(d.flowRate - d.outletFlowRate) / inlet:F1}%";
+                    if (inlet >= 1e-6f && Mathf.Abs(d.flowRate - d.outletFlowRate) > inlet * 0.05f)
+                        gap = $"<color=#ffad70>{gap}</color>";
                     _studyValues.text = $"In  {d.flowRate:F3} m³/s     Out  {d.outletFlowRate:F3} m³/s     Imbalance  {gap}";
                 }
                 else _studyValues.text = _guidePipe.PipeMaskFailed ? "Check pipe openings." : "Waiting for port measurements...";
@@ -198,7 +214,7 @@ namespace AeroFlow.UI
                 float speed = _guideWind.settings.inletVelocity;
                 _studyAction.SetEnabled(true);
                 _studyAction.text = speed < 45f ? "Run at 60 m/s" : "Run at 30 m/s";
-                _studyTitle.text = $"OPEN WHEEL   /   {state}     Wind  {speed:F1} m/s  ({speed * 3.6f:F0} km/h)";
+                _studyTitle.text = $"{(_exampleModel != null ? "OPEN WHEEL" : "WIND TUNNEL")}   /   {state}     Wind  {speed:F1} m/s  ({speed * 3.6f:F0} km/h)";
                 var solver = _guideWind.navierStokesSolver;
                 _studyValues.text = solver != null && solver.TryGetDiagnostics(out var d)
                     ? $"Peak speed  {d.maxVelocity:F1} m/s     Domain mean  {d.meanVelocity:F1} m/s"

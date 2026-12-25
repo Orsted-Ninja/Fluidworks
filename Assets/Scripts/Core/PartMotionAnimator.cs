@@ -1,4 +1,5 @@
 using UnityEngine;
+using AeroFlow.Sim3D.RotatingMachinery;
 
 namespace AeroFlow.Core
 {
@@ -33,6 +34,12 @@ namespace AeroFlow.Core
             if (applyOnlyWhenPlaying && !IsSimulationRunning()) return;
             if (dt <= 0f) return;
 
+            var rotor = Object.FindFirstObjectByType<RotatingMachinerySimulation3D>();
+            if (rotor != null && rotor.isActiveAndEnabled)
+            {
+                if (updateInFixedUpdate) return;
+                dt = rotor.SimulatedFrameSeconds;
+            }
             var parts = partRegistry.Parts;
             for (int i = 0; i < parts.Count; i++)
             {

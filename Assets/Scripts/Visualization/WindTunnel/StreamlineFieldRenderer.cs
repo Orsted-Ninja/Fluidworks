@@ -383,8 +383,9 @@ namespace AeroFlow.Visualization
             Vector3 bodySeedOrigin = inletCenter;
             if (hasModelBounds)
             {
-                float upstreamOffset = Mathf.Clamp(bodyHalfLength * 1.55f, tunnelLength * 0.06f, tunnelLength * 0.18f);
-                bodySeedOrigin = modelBoundsCache.center - dir * upstreamOffset;
+                // Focus on the projected silhouette, but start on the inlet.
+                Vector3 offset = modelBoundsCache.center - inletCenter;
+                bodySeedOrigin = inletCenter + Vector3.ProjectOnPlane(offset, dir);
             }
 
             int focusCount = hasModelBounds && !smokeMode
@@ -437,10 +438,8 @@ namespace AeroFlow.Visualization
                              + side * (normalizedZ * spanSide + jitterSide)
                              + up * (normalizedY * spanUp + jitterUp);
 
-                if (enforceStreamlineClearance && TryProjectOutsideBody(ref seed, dir))
-                {
-                    seed += dir * (stepLength * 3f);
-                }
+                float height = Vector3.Dot(seed - tunnelBounds.center, up);
+                seed += up * (Mathf.Clamp(height, -tunnelHalfHeight, tunnelHalfHeight) - height);
 
                 LineRenderer lr = lines[i];
                 lr.enabled = true;
@@ -648,7 +647,6 @@ namespace AeroFlow.Visualization
             float tunnelLength = Vector3.Dot(tunnelBounds.size, Abs(dir));
 
             // Plane axes: vertical = (dir, up), horizontal = (dir, side)
-            Vector3 planeAxis1 = dir;
             Vector3 planeAxis2 = vertical ? up : side;
             float planeHalf1 = tunnelLength * 0.46f;
             float planeHalf2 = vertical
@@ -673,34 +671,14 @@ namespace AeroFlow.Visualization
                 }
             }
 
-            // Seed upstream of model center
+            // One seed per transverse coordinate, all at the inlet.
             Vector3 seedOrigin = GetInletCenter(tunnelBounds, dir, tunnelLength);
-
-            int rows = Mathf.Max(2, Mathf.CeilToInt(Mathf.Sqrt(lineCount * 0.6f)));
-            int cols = Mathf.Max(2, Mathf.CeilToInt(lineCount / (float)rows));
-
+            Vector3 normal = vertical ? side : up;
+            seedOrigin += normal * Vector3.Dot(planeCenter - seedOrigin, normal);
             for (int i = 0; i < lineCount; i++)
             {
-                int row = i / cols;
-                int col = i % cols;
-                float u = rows > 1 ? row / (float)(rows - 1) : 0.5f;
-                float v = cols > 1 ? col / (float)(cols - 1) : 0.5f;
-
-                // Spread seeds across the plane
-                float coord2 = (u * 2f - 1f) * planeHalf2;
-                float coordFlow = (v * 2f - 1f) * planeHalf1 * 0.15f; // slight spread along flow
-
-                float jitter2 = (Rand01() * 2f - 1f) * seedJitter * planeHalf2;
-                float jitterFlow = (Rand01() * 2f - 1f) * seedJitter * planeHalf1 * 0.08f;
-
-                Vector3 seed = seedOrigin
-                    + planeAxis2 * (coord2 + jitter2)
-                    + planeAxis1 * (coordFlow + jitterFlow);
-
-                if (enforceStreamlineClearance && TryProjectOutsideBody(ref seed, dir))
-                {
-                    seed += dir * (stepLength * 2f);
-                }
+                float fraction = (i + 0.5f) / lineCount;
+                Vector3 seed = seedOrigin + planeAxis2 * ((2f * fraction - 1f) * planeHalf2);
 
                 LineRenderer lr = lines[i];
                 lr.enabled = true;
@@ -865,7 +843,7 @@ namespace AeroFlow.Visualization
 
                 // End a resolved trace at solid voxels rather than inventing a deflection.
                 if (snapshotReady && !stylizedEffects && navier != null && navier.IsObstacle(position)) break;
-                if (enforceStreamlineClearance && TryProjectOutsideBody(ref position, dir))
+                if (stylizedEffects && enforceStreamlineClearance && TryProjectOutsideBody(ref position, dir))
                 {
                     position += dir * (stepLength * 0.5f);
                 }
@@ -921,7 +899,19 @@ namespace AeroFlow.Visualization
                 }
 
                 Vector3 k2 = SampleVelocity(midpoint, dir, side, up, vinf);
-                Vector3 nextPosition = position + k2 * dt;
+                // Limit travel when speed rises rapidly out of a stagnation region.
+                Vector3 step = Vector3.ClampMagnitude(k2 * dt, adaptiveStep);
+                if (!float.IsFinite(step.sqrMagnitude) || step.sqrMagnitude < 1e-12f) break;
+                Vector3 nextPosition = position + step;
+                if (snapshotReady && !stylizedEffects && navier != null)
+                {
+                    float spacing = Mathf.Max(1e-5f, 0.4f * Mathf.Min(cachedCellSize.x, Mathf.Min(cachedCellSize.y, cachedCellSize.z)));
+                    int samples = Mathf.Max(1, Mathf.CeilToInt(step.magnitude / spacing));
+                    bool blocked = false;
+                    for (int j = 1; j <= samples; j++)
+                        if (navier.IsObstacle(position + step * ((float)j / samples))) { blocked = true; break; }
+                    if (blocked) break;
+                }
                 totalTravel += Vector3.Distance(position, nextPosition);
                 float currentOutletDistance = Vector3.Dot(position, dir) - outletCoordinate;
                 float nextOutletDistance = Vector3.Dot(nextPosition, dir) - outletCoordinate;
@@ -930,7 +920,7 @@ namespace AeroFlow.Visualization
                     float denom = nextOutletDistance - currentOutletDistance;
                     float t = Mathf.Abs(denom) > 1e-6f ? Mathf.Clamp01(-currentOutletDistance / denom) : 1f;
                     position = Vector3.Lerp(position, nextPosition, t);
-                    lr.SetPosition(used - 1, position);
+                    if (used < maxPoints) lr.SetPosition(used++, position);
                     break;
                 }
 

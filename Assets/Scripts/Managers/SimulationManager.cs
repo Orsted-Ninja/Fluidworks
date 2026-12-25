@@ -171,6 +171,7 @@ namespace AeroFlow.Managers
         public void OnModelLoaded()
         {
             isModelLoaded = true;
+            if (externalAeroEstimator != null) externalAeroEstimator.InvalidateSample();
             if (uiController != null) uiController.HideLoadPrompt();
             if (liveResultsComputationEnabled)
             {
@@ -348,7 +349,7 @@ namespace AeroFlow.Managers
                     modelEfficiencyScore    = 0f
                 };
 
-                if (geoAnalyzer != null && geoAnalyzer.TryGetResult(out var geoResult))
+                if (currentMode == SimulationMode.WindTunnel && geoAnalyzer != null && geoAnalyzer.TryGetResult(out var geoResult))
                 {
                     lastMetrics.modelQualityScore       = geoResult.overallScore;
                     lastMetrics.modelQualityGrade       = geoResult.grade ?? "-";
@@ -444,6 +445,7 @@ namespace AeroFlow.Managers
         {
             // Zero out mode-specific fields by default
             pipeFrictionFactor = pipeHeadLoss = pipeFlowRate = pipeOutletFlowRate = pipePressureGradient = pipeReynoldsNumber = 0f;
+            currentReynolds = 0f;
             machineryEfficiencyValid = false;
             machineryTorque = machineryPower = machineryEfficiency = machineryAngularVelocity = machineryMeanSwirl = machineryTipSpeedRatio = machineryWakeDeficit = 0f;
             machineryEnergyDirection = "-";
@@ -483,25 +485,14 @@ namespace AeroFlow.Managers
                 bool hasAeroLoadSample = false;
                 ExternalAeroLoadEstimator.AeroLoadSample aeroLoadSample = default;
 
-                if (externalAeroEstimator != null &&
-                    externalAeroEstimator.TryGetCoefficients(out var sampledCd, out var sampledCl, out var sampledPressure))
+                if (externalAeroEstimator != null && externalAeroEstimator.TryGetAeroLoadSample(out aeroLoadSample))
                 {
-                    currentDragCoeff = Mathf.Lerp(currentDragCoeff, sampledCd, 0.65f);
-                    currentLiftCoeff = Mathf.Lerp(currentLiftCoeff, sampledCl, 0.65f);
-                    dynamicPressure  = Mathf.Max(dynamicPressure, Mathf.Abs(sampledPressure));
-                    hasAeroLoadSample = externalAeroEstimator.TryGetAeroLoadSample(out aeroLoadSample);
-                    if (hasAeroLoadSample)
-                        currentSideForceCoeff = aeroLoadSample.sideForceCoeff;
+                    hasAeroLoadSample = true;
+                    currentDragCoeff = aeroLoadSample.dragCoeff;
+                    currentLiftCoeff = aeroLoadSample.liftCoeff;
+                    currentSideForceCoeff = aeroLoadSample.sideForceCoeff;
                 }
 
-                if (navierDiagnosticsValid && dynamicPressure > 1e-3f)
-                {
-                    float pressurePenalty     = Mathf.Clamp01(Mathf.Abs(navierPressureDrop) / (dynamicPressure * 1.2f));
-                    float recirculationPenalty = Mathf.Clamp01(1f - navierMeanVelocity / Mathf.Max(airSpeed, 0.1f));
-                    currentDragCoeff *= 1f + pressurePenalty * 0.45f + recirculationPenalty * 0.35f;
-                }
-
-                currentDragCoeff = Mathf.Max(0.02f, currentDragCoeff);
                 ComputeVehicleAwareEstimates(wind, modelBounds, modelAvailable, hasAeroLoadSample, aeroLoadSample);
                 ComputeWindAssessment(modelBounds, modelAvailable);
             }
@@ -550,10 +541,10 @@ namespace AeroFlow.Managers
 
                 dynamicPressure = 0.5f * fluidDensity * airSpeed * airSpeed;
                 flowRegime = currentReynolds < 2300f ? "Laminar" : currentReynolds < 4000f ? "Transitional" : "Turbulent";
-                qualityScore = navierDiagnosticsValid ? Mathf.Clamp01(1f - navierDivergenceL1 * 10f) : 0f;
-                qualityRating = qualityScore >= 0.85f ? "Excellent" : qualityScore >= 0.70f ? "Good" : qualityScore >= 0.50f ? "Fair" : "Needs Work";
-                assessment = navierDiagnosticsValid ? $"Pipe flow Re={currentReynolds:F0}, f={pipeFrictionFactor:F4}" : "Waiting for solver";
-                qualityTips = currentReynolds > 4000f ? "Flow is fully turbulent. Check wall roughness model." : "Flow appears well-resolved.";
+                qualityScore = 0f;
+                qualityRating = "N/A";
+                assessment = navierDiagnosticsValid ? $"Inlet Re={currentReynolds:F0}" : "Waiting for solver";
+                qualityTips = "Compare inlet and outlet flows and refine the grid before interpreting pressure loss.";
             }
             else if (currentMode == SimulationMode.RotatingMachinery)
             {
@@ -698,7 +689,7 @@ namespace AeroFlow.Managers
                 sb.Append(EscapeCsv(m.flowRegime)).Append(',');
                 sb.Append(EscapeCsv(m.assessment)).Append(',');
                 sb.Append(EscapeCsv(m.qualityRating)).Append(',');
-                sb.Append(m.simulationMode == "RotatingMachinery" ? "" : m.qualityScore.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
+                sb.Append(m.qualityRating == "N/A" || m.simulationMode == "RotatingMachinery" ? "" : m.qualityScore.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
                 sb.Append(m.navierValid ? "1" : "0").Append(',');
                 sb.Append(m.navierMeanVelocity.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
                 sb.Append(m.navierMaxVelocity.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
@@ -799,7 +790,7 @@ namespace AeroFlow.Managers
                 AppendRow(sb, "Flow Regime", m.flowRegime);
                 AppendRow(sb, "Assessment", m.assessment ?? "-");
                 AppendRow(sb, "Quality Rating", m.qualityRating ?? "-");
-                AppendRow(sb, "Quality Score", m.simulationMode == "RotatingMachinery" ? "N/A" : $"{m.qualityScore:F1}");
+                AppendRow(sb, "Quality Score", m.qualityRating == "N/A" || m.simulationMode == "RotatingMachinery" ? "N/A" : $"{m.qualityScore:F1}");
                 if (!string.IsNullOrEmpty(m.qualityTips) && m.qualityTips != "-")
                     AppendRow(sb, "Suggestions", m.qualityTips);
                 sb.AppendLine("</table>");
@@ -921,7 +912,7 @@ namespace AeroFlow.Managers
             currentVerticalAeroForce = qReference * currentLiftCoeff * referenceArea;
             if (hasVehicleFrame && hasAeroLoadSample)
             {
-                currentVerticalAeroForce = Vector3.Dot(aeroLoadSample.totalForce, vehicleFrame.upAxis);
+                // Keep vertical force consistent with the displayed coefficient and reference area.
                 currentCoPLongitudinal = Vector3.Dot(aeroLoadSample.centerOfPressure - vehicleFrame.centerOfGravity, vehicleFrame.flowAxis);
                 currentCoPLateral = Vector3.Dot(aeroLoadSample.centerOfPressure - vehicleFrame.centerOfGravity, vehicleFrame.sideAxis);
                 currentCoPVertical = Vector3.Dot(aeroLoadSample.centerOfPressure - vehicleFrame.centerOfGravity, vehicleFrame.upAxis);
@@ -1092,8 +1083,8 @@ namespace AeroFlow.Managers
                 }
             }
 
-            qualityScore = Mathf.Clamp01((targetCd / Mathf.Max(currentDragCoeff, 0.01f)) * (navierDiagnosticsValid ? 1f : 0.75f));
-            qualityRating = qualityScore >= 0.85f ? "Excellent" : qualityScore >= 0.70f ? "Good" : qualityScore >= 0.50f ? "Fair" : "Needs Work";
+            qualityScore = 0f;
+            qualityRating = "N/A";
 
             if      (navierDiagnosticsValid && navierDivergenceL1 > 0.03f)          { assessment = "Flow field not fully stable; solver divergence is elevated."; qualityTips = "Increase iterations/frame or lower turbulence intensity."; }
             else if (navierDiagnosticsValid && navierPressureDrop > dynamicPressure * 0.45f) { assessment = "Large pressure losses detected."; qualityTips = "Reduce frontal blockage and smooth transitions."; }

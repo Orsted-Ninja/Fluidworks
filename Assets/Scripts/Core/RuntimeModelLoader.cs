@@ -124,6 +124,7 @@ namespace AeroFlow.Core
                 return;
             }
 
+            isLoadInProgress = true;
             int requestId = ++loadRequestId;
             CancellationTokenSource cancellationSource = BeginLoadCancellation();
             CancellationToken cancellationToken = cancellationSource.Token;
@@ -497,16 +498,14 @@ namespace AeroFlow.Core
 
             if (!TryGetRenderableBounds(out Bounds bounds))
             {
-                Debug.LogWarning("[ModelLoader] Imported model has no visible renderers.");
-                return;
+                throw new InvalidDataException("No visible geometry in this model.");
             }
 
             float maxDim = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
-            if (maxDim > 1e-5f)
-            {
-                currentModelInstance.transform.localScale *= 3.0f / maxDim;
-                TryGetRenderableBounds(out bounds);
-            }
+            if (!float.IsFinite(maxDim) || maxDim <= 1e-6f)
+                throw new InvalidDataException("Model bounds are invalid or empty.");
+            // Keep the initial normalization across context changes and user scaling.
+            baseModelScale = Vector3.one * (3f / maxDim);
 
             AlignToSimulationContext();
             TryGetRenderableBounds(out bounds);
@@ -581,10 +580,7 @@ namespace AeroFlow.Core
                     CurrentPartRegistry.AutoIdentifyParts();
                 }
                 CurrentPartRegistry.ApplySegmentationVisuals();
-                if (CurrentPartRegistry.HasMovingParts() || autoConfigurePartMotion)
-                {
-                    EnsurePartMotionAnimator();
-                }
+                EnsurePartMotionAnimator();
 
                 var loadIntegrator = FindAnyObjectByType<AeroFlow.Physics.FluidLoadIntegrator>();
                 if (loadIntegrator != null)
@@ -728,7 +724,7 @@ namespace AeroFlow.Core
             for (int i = 0; i < renderers.Length; i++)
             {
                 Renderer renderer = renderers[i];
-                if (renderer == null) continue;
+                if (!(renderer is MeshRenderer || renderer is SkinnedMeshRenderer)) continue;
                 if (renderer.GetComponentInParent<RuntimeSimulationProxy>() != null) continue;
                 results.Add(renderer);
             }
@@ -847,6 +843,7 @@ namespace AeroFlow.Core
         public void AlignToSimulationContext()
         {
             if (currentModelInstance == null) return;
+            currentModelInstance.transform.rotation = Quaternion.identity;
             currentModelInstance.transform.localScale = baseModelScale * modelScaleFactor;
             if (!TryGetRenderableBounds(out Bounds bounds)) return;
 
@@ -1108,6 +1105,9 @@ namespace AeroFlow.Core
 
             float desiredDiameter = Mathf.Max(sim.settings.rotatingZoneRadius * 2f * 0.9f, 0.1f);
             float fitScale = desiredDiameter / crossSize;
+            Vector3 domain = sim.GetDomainBounds().size;
+            fitScale = Mathf.Min(fitScale, 0.9f * Mathf.Min(domain.x / Mathf.Max(bounds.size.x, 1e-5f),
+                domain.y / Mathf.Max(bounds.size.y, 1e-5f), domain.z / Mathf.Max(bounds.size.z, 1e-5f)));
             ApplyFitScale(fitScale);
         }
 
