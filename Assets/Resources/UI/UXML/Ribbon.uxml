@@ -17,6 +17,7 @@
             <ui:Button name="home-screen-button" text="Home" class="ribbon-tab-button" style="background-color: rgba(40, 195, 240, 0.15); border-color: rgba(40, 195, 240, 0.4); color: rgb(40, 195, 240); margin-right: 12px; border-radius: 4px;" tooltip="Return to Home Actions" />
             <ui:Button name="setup-tab-button" text="Setup" class="ribbon-tab-button ribbon-tab-button--active" />
             <ui:Button name="simulation-tab-button" text="Simulation" class="ribbon-tab-button" />
+            <ui:Button name="track-tab" text="Track Test" class="ribbon-tab-button" tooltip="Drive a separate copy of the current wind-tunnel vehicle or a test chassis." />
             <ui:VisualElement name="view-group" class="view-group">
                 <ui:Button name="view-tab-button" text="View" class="ribbon-tab-button" />
                 <ui:Button name="windows-tab-button" text="Windows" class="ribbon-tab-button" />

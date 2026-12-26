@@ -183,6 +183,8 @@ namespace AeroFlow.UI
                 btnBackToActions?.RegisterCallback<ClickEvent>(evt => ShowProjectActions());
 
                 BindExampleStudies(root);
+                root.Q<Button>("track-home").clicked += () => OpenTrack(false);
+                root.Q<Button>("track-tab").clicked += () => OpenTrack(true);
                 var btnNewProj = root.Q<Button>("home-btn-new-project");
                 var btnOpenProj = root.Q<Button>("home-btn-open-project");
                 var btnImportFile = root.Q<Button>("home-btn-import-file");
@@ -361,8 +363,27 @@ namespace AeroFlow.UI
             if (_flowGuide.text != hint) _flowGuide.text = hint;
         }
 
+        TrackTest.TrackSession trackSession;
+        bool resumeHomeVideo;
+        void OpenTrack(bool useTunnel)
+        {
+            if (trackSession != null || _startingStudy || _isLoadingEnv) return;
+            trackSession = new TrackTest.TrackSession(_rootElement, useTunnel, CloseTrack);
+            resumeHomeVideo = _homeVideoPlayer != null && _homeVideoPlayer.isPlaying;
+            if (resumeHomeVideo) _homeVideoPlayer.Pause();
+        }
+
+        void CloseTrack()
+        {
+            trackSession?.Dispose();
+            trackSession = null;
+            if (resumeHomeVideo && _homeVideoPlayer != null && isActiveAndEnabled) _homeVideoPlayer.Play();
+            resumeHomeVideo = false;
+        }
+
         private void Update()
         {
+            if (trackSession != null) { trackSession.Tick(); return; }
             UpdateFlowGuide();
             RefreshStudyReadout();
             if (!UIFocusUtility.IsTextInputFocused())
@@ -630,6 +651,7 @@ namespace AeroFlow.UI
 
         private void OnDisable()
         {
+            CloseTrack();
             Application.logMessageReceived -= HandleLogMessage;
         }
 

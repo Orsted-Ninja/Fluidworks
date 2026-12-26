@@ -32,6 +32,7 @@ public static class GridSolverChecks
             (2500f + 10f * UnityEngine.Physics.gravity.magnitude) * 50f), 50f);
         Near(AeroFlow.Managers.SimulationManager.EstimateTopSpeed(1f, 1f, 2f, 1000f, 0.01f, 0f), 0f);
         CheckStudyPhysics();
+        CheckTrack();
         CheckRotorSelection();
         CheckModelViews();
         CheckWindReset();
@@ -102,6 +103,35 @@ public static class GridSolverChecks
             UnityEngine.Object.DestroyImmediate(tube);
             UnityEngine.Object.DestroyImmediate(mesh);
         }
+    }
+
+    static void CheckTrack()
+    {
+        var run = new AeroFlow.TrackTest.CircuitRun();
+        var coast = new AeroFlow.TrackTest.CircuitRun { Efficiency = 0 };
+        for (int i = 0; i < 240; i++)
+        {
+            run.Advance(0,1,0,false);
+            coast.Advance(0,1,0,false);
+        }
+        Near(coast.Speed,0);
+        if (!(run.Speed > 10 && run.Drag > 0 && run.Downforce > 0)) throw new Exception("Track acceleration");
+        for (int i = 0; i < 360; i++) run.Advance(0,0,1,false);
+        Near(run.Speed,0);
+        run.Reset();
+        float margin = 7;
+        for (int i = 0; i < 10000 && run.Laps == 0 && !run.Lost; i++)
+        {
+            run.Advance(0,0,0,true);
+            margin = Mathf.Min(margin, run.Clearance);
+        }
+        Debug.Log($"[Track] Guided lap {run.LastLap:F2}s, minimum margin {margin:F2} m");
+        if (run.Laps != 1 || run.LastInvalid || !float.IsFinite(run.Speed)) throw new Exception("Track guide failed");
+        run.Reset();
+        run.TargetKph = 170;
+        for (int i = 0; i < 4000 && !run.InvalidLap; i++) run.Advance(0,0,0,true);
+        if (!run.InvalidLap) throw new Exception("Track grip was bypassed");
+        Debug.Log("Track physics checks passed.");
     }
 
     static void CheckRotorSelection()

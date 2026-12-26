@@ -51,3 +51,12 @@ The local Windows build is in F:/CFD/FluidWorksBuilds/NetworkCheck. The grid, pr
 ### Next verification work
 
 The tee remains flagged Unsettled. Example peak mean absolute divergence scaled by D/U was about 0.013 for dividing flow and 0.037 for the symmetric stem feed, above the 0.01 screen. Good global balance does not qualify the pressure, local velocity or loss coefficients. Prioritize a consistent face-flux projection and a grid and time-step study on the elbow and tee. Compare with analytical laminar pipe flow and measured fitting losses. Check the report renderings, custom multi-port imports, and small openings on multiple grids. The current leak tag represents a modeled ambient outlet. Inferring an unknown leak requires independent data. Further wind, rotor and free-surface validation is still outstanding.
+
+## Track Test checkpoint
+
+The pre-track checkpoint on GitHub is 0023613. Keep track driving isolated from the study solvers. Copy setup and drag area at entry, integrate the car on a closed circuit, display grip and edge clearance, and compare runs using sampled telemetry. See Docs/TrackTest.md for controls and assumptions.
+
+* Automated checks cover acceleration with and without drivetrain power, braking, a valid guided lap at 74 km/h and departure at a 170 km/h target.
+* In the first Windows player the guided driver completed multiple laps. Manual steering overrode guidance and the car coasted off track. CSV inspection found 1,162 guided and 134 manual samples with minimum recorded clearance of -9.266 m. The open-wheel tunnel supplied a body and sampled drag area. On exit the running tunnel displayed its original 30 m/s setting.
+* Next validation requires measured tyre curves, coastdown and cornering data for a specific vehicle. The rigid visual body, fixed drag area and assumed downforce and grip cannot establish real handling limits.
+* TrackTestFinal passed grid and project checks. The Windows guided lap matched the 48.58 s automated test. GuidedLap.csv contains the 485 first-lap samples with 4.713 m minimum margin. Checked Home, chase camera, telemetry, slider visibility and exit in the rebuilt player.
