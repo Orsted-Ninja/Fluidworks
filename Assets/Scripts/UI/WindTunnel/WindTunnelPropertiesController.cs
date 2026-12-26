@@ -548,12 +548,51 @@ namespace AeroFlow.UI
 
             void RefreshSolver()
             {
-                if (sim != null) sim.ResetSimulation();
+                if (sim == null) return;
+                loader?.AlignToSimulationContext();
+                RefreshSolverOnly();
             }
 
             void RefreshSolverOnly()
             {
-                if (sim != null) sim.ResetSimulation();
+                if (sim == null) return;
+                bool running = !sim.IsPaused;
+                sim.ResetSimulation();
+                if (running) sim.Play();
+            }
+
+            var road = _root.Q<Label>("road-speed");
+            var apply = _root.Q<Button>("apply-road-speed");
+            void UpdateRoadSpeed(bool setInlet)
+            {
+                if (sim == null || road == null || apply == null) return;
+                var manager = AeroFlow.Managers.SimulationManager.Instance;
+                if (manager == null || !manager.TryEstimateRoadSpeed(sim, out float speed, out float dragArea, out bool sampled))
+                {
+                    road.text = "Load a vehicle to estimate road speed.";
+                    apply.SetEnabled(false);
+                    return;
+                }
+                bool allowed = speed >= 1f && speed <= 150f;
+                apply.SetEnabled(allowed);
+                if (setInlet && allowed)
+                {
+                    sim.settings.inletVelocity = speed;
+                    _root.panel.visualTree.Q<Slider>("bc-inlet-velocity-slider")?.SetValueWithoutNotify(speed);
+                    _root.Q<Slider>("inlet-velocity-slider")?.SetValueWithoutNotify(speed);
+                    RefreshSolverOnly();
+                }
+                string source = sampled ? "flow sample" : "rough geometry estimate";
+                road.text = $"{vehicle.enginePowerKw * vehicle.drivetrainEfficiency:F1} kW at wheels\nCdA {dragArea:F3} m\u00B2 ({source})\nRoad {speed:F2} m/s ({speed*3.6f:F1} km/h)\nTunnel {sim.settings.inletVelocity:F2} m/s"
+                    + (allowed ? "" : "\nOutside inlet range (1 to 150 m/s).");
+            }
+            if (road != null && apply != null)
+            {
+                apply.clicked += () => UpdateRoadSpeed(true);
+                road.schedule.Execute(() =>
+                {
+                    if (_root.Q("wt-tab-model")?.resolvedStyle.display == DisplayStyle.Flex) UpdateRoadSpeed(false);
+                }).Every(300);
             }
 
             SliderInputBinder.BindFloat(mass, vehicle.massKg, 0, value => { if (sim != null) vehicle.massKg = Mathf.Clamp(value, 250f, 6000f); });
@@ -637,7 +676,6 @@ namespace AeroFlow.UI
                 {
                     if (loader == null || sim == null) return;
                     loader.SetModelScale(Mathf.Clamp(evt.newValue, 0.10f, 4.00f));
-                    loader.RefreshModelPlacement();
                     RefreshSolver();
                 });
             }
@@ -655,7 +693,7 @@ namespace AeroFlow.UI
                         currentOffset.x = Mathf.Clamp(evt.newValue, -5f, 5f);
                         loader.SetModelOffset(currentOffset);
                         loader.RefreshModelPlacement();
-                        RefreshSolver();
+                        RefreshSolverOnly();
                     });
                 }
 
@@ -668,7 +706,7 @@ namespace AeroFlow.UI
                         currentOffset.y = Mathf.Clamp(evt.newValue, -5f, 5f);
                         loader.SetModelOffset(currentOffset);
                         loader.RefreshModelPlacement();
-                        RefreshSolver();
+                        RefreshSolverOnly();
                     });
                 }
 
@@ -681,7 +719,7 @@ namespace AeroFlow.UI
                         currentOffset.z = Mathf.Clamp(evt.newValue, -5f, 5f);
                         loader.SetModelOffset(currentOffset);
                         loader.RefreshModelPlacement();
-                        RefreshSolver();
+                        RefreshSolverOnly();
                     });
                 }
             }

@@ -46,16 +46,7 @@
                               value="Surface Pressure"
                               style="margin-bottom: 3px;"/>
 
-            <ui:Slider name="pipe-radius-slider"
-                       label="Pipe Radius (m)"
-                       low-value="0.05" high-value="2.0" value="0.5" show-input-field="true"
-                       style="margin-bottom: 3px;"/>
-
-            <ui:Slider name="pipe-length-slider"
-                       label="Pipe Length (m)"
-                       low-value="1" high-value="20" value="5" show-input-field="true"
-                       style="margin-bottom: 3px;"/>
-
+            <ui:Label text="Port sizes follow the imported mesh. Calibrate in Model." style="white-space: normal;"/>
             <ui:Label text="FLUID PROPERTIES" style="
                 -unity-font-style: bold;
                 font-size: 10px;
@@ -193,33 +184,10 @@
                 border-color: rgba(80,140,255,0.6);
             "/>
 
-            <!-- DIMENSIONS & WEIGHT -->
-            <ui:Label text="DIMENSIONS &amp; WEIGHT" class="wt-section-header" />
-
-            <ui:Slider name="vehicle-mass-slider"
-                       label="Mass (kg)"
-                       low-value="250" high-value="6000" value="1500" show-input-field="true"
-                       style="margin-bottom: 3px;"/>
-
-            <ui:Slider name="vehicle-wheelbase-slider"
-                       label="Wheelbase (m)"
-                       low-value="1.5" high-value="6.0" value="2.6" show-input-field="true"
-                       style="margin-bottom: 3px;"/>
-
-            <ui:Slider name="vehicle-cg-height-slider"
-                       label="CG Height (m)"
-                       low-value="0.15" high-value="1.5" value="0.35" show-input-field="true"
-                       style="margin-bottom: 3px;"/>
-
-            <ui:FloatField name="vehicle-reference-area-field"
-                           label="Frontal Area (m², 0 = auto)"
-                           value="0"
-                           style="margin-bottom: 3px;"/>
-
-            <ui:FloatField name="vehicle-track-width-field"
-                           label="Track Width (m, 0 = auto)"
-                           value="0"
-                           style="margin-bottom: 3px;"/>
+            <ui:Label text="PORT GEOMETRY" class="wt-section-header" />
+            <ui:Label name="port-info" style="white-space: normal;"/>
+            <ui:FloatField name="port-diameter" label="Diameter (m)" is-delayed="true"/>
+            <ui:Label text="Enter a diameter to scale the entire mesh uniformly. For round ports only." style="white-space: normal;"/>
             <ui:Slider name="model-scale-slider"
                        label="Model Scale"
                        low-value="0.10" high-value="4.00" value="1.00" show-input-field="true"
@@ -235,19 +203,6 @@
             <ui:Slider name="model-offset-z-slider"
                        label="Model Offset Z (m)"
                        low-value="-5.0" high-value="5.0" value="0.0" show-input-field="true"
-                       style="margin-bottom: 3px;"/>
-
-            <!-- SUSPENSION & ATTITUDE -->
-            <ui:Label text="SUSPENSION" class="wt-section-header" />
-
-            <ui:Slider name="vehicle-ride-height-slider"
-                       label="Ride Height (m)"
-                       low-value="0.0" high-value="0.5" value="0.0" show-input-field="true"
-                       style="margin-bottom: 3px;"/>
-
-            <ui:Slider name="vehicle-rake-slider"
-                       label="Rake Angle (deg)"
-                       low-value="-8.0" high-value="8.0" value="0.0" show-input-field="true"
                        style="margin-bottom: 3px;"/>
 
             <ui:Button name="reset-sim-button" text="Reset Simulation" style="

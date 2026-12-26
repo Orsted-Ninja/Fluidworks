@@ -268,7 +268,7 @@
             <ui:Label text="SUSPENSION" class="wt-section-header" />
 
             <ui:Slider name="vehicle-ride-height-slider"
-                       label="Ride Height (m)"
+                       label="Ride height (m, 0 auto)"
                        low-value="0.0" high-value="0.5" value="0.0" show-input-field="true"
                        style="margin-bottom: 3px;"/>
 
@@ -321,6 +321,10 @@
                        low-value="0.001" high-value="0.080" value="0.015" show-input-field="true"
                        style="margin-bottom: 3px;"/>
 
+            <ui:Label text="POWER-LIMITED ROAD SPEED" class="wt-section-header"/>
+            <ui:Label name="road-speed" style="white-space: normal; margin-top: 4px; margin-bottom: 4px;"/>
+            <ui:Label text="Level road, still air, constant drag area. Ignores gearing and traction. Tunnel speed stays fixed until applied." style="white-space: normal;"/>
+            <ui:Button name="apply-road-speed" text="Set tunnel to estimated speed" style="height: 30px; margin-bottom: 8px;"/>
             <ui:Button name="reset-wind-button" text="Reset Simulation" style="
                 padding-top: 9px;
                 padding-bottom: 9px;

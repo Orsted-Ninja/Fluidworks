@@ -176,7 +176,8 @@ namespace AeroFlow.Sim3D.PipeFlow
             OnAssignmentModeChanged?.Invoke(currentMode);
         }
 
-        private void Update()
+        // Also called by the solver. Unity may run its Update before this component.
+        public void SyncPortGeometry()
         {
             if (detectedRoot != null && detectedPose != detectedRoot.localToWorldMatrix)
             {
@@ -196,6 +197,11 @@ namespace AeroFlow.Sim3D.PipeFlow
                 RefreshCaps();
                 OnAssignmentsChanged?.Invoke();
             }
+        }
+
+        private void Update()
+        {
+            SyncPortGeometry();
             if (currentMode == AssignmentMode.None) return;
 
             // Escape key cancels picking

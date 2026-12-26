@@ -68,6 +68,7 @@ namespace AeroFlow.Core
 
             isLoadInProgress = true;
 
+            int pickerRequest = ++loadRequestId;
             var filters = new[]
             {
                 new ExtensionFilter("Visual Models", "glb", "gltf", "obj", "stl")
@@ -75,6 +76,7 @@ namespace AeroFlow.Core
 
             StandaloneFileBrowser.OpenFilePanelAsync("Open Visual Model", "", filters, false, (visualPaths) =>
             {
+                if (this == null || pickerRequest != loadRequestId) return;
                 string visualPath = visualPaths != null && visualPaths.Length > 0 ? visualPaths[0] : null;
                 if (string.IsNullOrWhiteSpace(visualPath))
                 {
@@ -90,6 +92,7 @@ namespace AeroFlow.Core
                     };
                     StandaloneFileBrowser.OpenFilePanelAsync("Optional Simulation Mesh / CAD", "", simFilters, false, (simPaths) =>
                     {
+                        if (this == null || pickerRequest != loadRequestId) return;
                         string simulationPath = simPaths != null && simPaths.Length > 0 ? simPaths[0] : null;
                         // The simulation mesh is optional. Cancelling its picker must still
                         // finish the visual import and release the picker lock.
@@ -844,7 +847,8 @@ namespace AeroFlow.Core
         {
             if (currentModelInstance == null) return;
             currentModelInstance.transform.rotation = Quaternion.identity;
-            currentModelInstance.transform.localScale = baseModelScale * modelScaleFactor;
+            // Fit the original mesh. ApplyFitScale applies the user multiplier once.
+            currentModelInstance.transform.localScale = baseModelScale;
             if (!TryGetRenderableBounds(out Bounds bounds)) return;
 
             var windSim = FindAnyObjectByType<WindTunnelSimulation3D>();

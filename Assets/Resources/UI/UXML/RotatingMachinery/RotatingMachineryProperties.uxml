@@ -60,27 +60,6 @@
                        low-value="0.1" high-value="20.0" value="4.0" show-input-field="true"
                        style="margin-bottom: 3px;"/>
 
-            <ui:DropdownField name="machinery-rotation-axis-dropdown"
-                              label="Rotation Axis"
-                              choices="Y Axis (Up),X Axis,Z Axis"
-                              value="Y Axis (Up)"
-                              style="margin-bottom: 3px;"/>
-
-            <ui:Slider name="machinery-zone-radius-slider"
-                       label="Rotating Zone Radius (m)"
-                       low-value="0.1" high-value="5.0" value="1.0" show-input-field="true"
-                       style="margin-bottom: 3px;"/>
-
-            <ui:Slider name="machinery-zone-height-slider"
-                       label="Zone Half-Height (m)"
-                       low-value="0.05" high-value="3.0" value="0.5" show-input-field="true"
-                       style="margin-bottom: 3px;"/>
-
-            <ui:Slider name="machinery-zone-offset-slider"
-                       label="Zone Axis Offset (m)"
-                       low-value="-2.0" high-value="2.0" value="0.0" show-input-field="true"
-                       style="margin-bottom: 3px;"/>
-
             <ui:Label text="FLOW CONDITIONS" style="
                 -unity-font-style: bold;
                 font-size: 10px;
@@ -235,7 +214,7 @@
                 border-color: rgba(80,140,255,0.6);
             "/>
 
-            <ui:Label text="MODEL PROPERTIES" style="
+            <ui:Label text="SHAFT AND ROTATING ZONE" style="
                 -unity-font-style: bold;
                 font-size: 10px;
                 margin-top: 8px;
@@ -244,21 +223,34 @@
                 letter-spacing: 1px;
             "/>
 
-            <ui:Slider name="vehicle-mass-slider" label="Mass (kg)" low-value="250" high-value="6000" value="1500" show-input-field="true" style="margin-bottom: 3px;"/>
-            <ui:Slider name="vehicle-wheelbase-slider" label="Wheelbase (m)" low-value="1.5" high-value="6.0" value="2.6" show-input-field="true" style="margin-bottom: 3px;"/>
-            <ui:Slider name="vehicle-cg-height-slider" label="CG Height (m)" low-value="0.15" high-value="1.5" value="0.35" show-input-field="true" style="margin-bottom: 3px;"/>
-            
-            <ui:FloatField name="vehicle-reference-area-field" label="Ref Area (m²)" value="0.0" style="margin-bottom: 3px;"/>
-            <ui:FloatField name="vehicle-track-width-field" label="Track Width (m)" value="0.0" style="margin-bottom: 3px;"/>
+            <ui:DropdownField name="machinery-rotation-axis-dropdown"
+                              label="Rotation Axis"
+                              choices="Y Axis (Up),X Axis,Z Axis"
+                              value="Y Axis (Up)"
+                              style="margin-bottom: 3px;"/>
+
+            <ui:Slider name="machinery-zone-radius-slider"
+                       label="Rotating Zone Radius (m)"
+                       low-value="0.1" high-value="5.0" value="1.0" show-input-field="true"
+                       style="margin-bottom: 3px;"/>
+
+            <ui:Slider name="machinery-zone-height-slider"
+                       label="Zone Half-Height (m)"
+                       low-value="0.05" high-value="3.0" value="0.5" show-input-field="true"
+                       style="margin-bottom: 3px;"/>
+
+            <ui:Slider name="machinery-zone-offset-slider"
+                       label="Zone Axis Offset (m)"
+                       low-value="-2.0" high-value="2.0" value="0.0" show-input-field="true"
+                       style="margin-bottom: 3px;"/>
+
+            <ui:Label name="shaft-info" style="white-space: normal;"/>
             <ui:Slider name="model-scale-slider" label="Model Scale" low-value="0.10" high-value="4.00" value="1.00" show-input-field="true" style="margin-bottom: 3px;"/>
             <ui:Slider name="model-offset-x-slider" label="Model Offset X (m)" low-value="-5.0" high-value="5.0" value="0.0" show-input-field="true" style="margin-bottom: 3px;"/>
             <ui:Slider name="model-offset-y-slider" label="Model Offset Y (m)" low-value="-5.0" high-value="5.0" value="0.0" show-input-field="true" style="margin-bottom: 3px;"/>
             <ui:Slider name="model-offset-z-slider" label="Model Offset Z (m)" low-value="-5.0" high-value="5.0" value="0.0" show-input-field="true" style="margin-bottom: 3px;"/>
 
-            <ui:Slider name="vehicle-ride-height-slider" label="Ride Height (m)" low-value="0" high-value="0.5" value="0" show-input-field="true" style="margin-bottom: 3px;"/>
-            <ui:Slider name="vehicle-rake-slider" label="Rake Angle (°)" low-value="-8" high-value="8" value="0" show-input-field="true" style="margin-bottom: 3px;"/>
-
-            <ui:Button name="reset-sim-button" text="Recalculate Bounds &amp; Reset" style="
+            <ui:Button name="reset-sim-button" text="Reset Simulation" style="
                 margin-top: 15px;
                 padding-top: 8px;
                 padding-bottom: 8px;

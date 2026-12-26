@@ -50,7 +50,7 @@ namespace AeroFlow.UI
             BindDiagnostics();
             BindTabs();
             BindModelActions(loader);
-            BindVehicleProperties(_sim, loader);
+            BindModelGeometry(_sim, loader);
         }
 
         private void BindTabs()
@@ -100,11 +100,6 @@ namespace AeroFlow.UI
             var inletVel = _root.Q<Slider>("pipe-inlet-velocity-slider");
             SliderInputBinder.BindFloat(inletVel, _sim.settings.inletVelocity, 2, value => _sim.settings.inletVelocity = value);
 
-            // pipeRadius and pipeLength are now auto-detected from the loaded mesh geometry
-            var radius = _root.Q<Slider>("pipe-radius-slider");
-            if (radius != null) radius.SetEnabled(false);
-            var length = _root.Q<Slider>("pipe-length-slider");
-            if (length != null) length.SetEnabled(false);
         }
 
         private void BindVisualization()
@@ -225,21 +220,8 @@ namespace AeroFlow.UI
             }
         }
 
-        private void BindVehicleProperties(PipeFlowSimulation3D sim, RuntimeModelLoader loader)
+        private void BindModelGeometry(PipeFlowSimulation3D sim, RuntimeModelLoader loader)
         {
-            if (sim.settings.vehicle == null)
-            {
-                sim.settings.vehicle = new WindTunnelVehicleProperties();
-            }
-
-            var vehicle = sim.settings.vehicle;
-            var mass = _root.Q<Slider>("vehicle-mass-slider");
-            var wheelbase = _root.Q<Slider>("vehicle-wheelbase-slider");
-            var cgHeight = _root.Q<Slider>("vehicle-cg-height-slider");
-            var rideHeight = _root.Q<Slider>("vehicle-ride-height-slider");
-            var rake = _root.Q<Slider>("vehicle-rake-slider");
-            var referenceArea = _root.Q<FloatField>("vehicle-reference-area-field");
-            var trackWidth = _root.Q<FloatField>("vehicle-track-width-field");
             var modelScale = _root.Q<Slider>("model-scale-slider");
             var offsetX = _root.Q<Slider>("model-offset-x-slider");
             var offsetY = _root.Q<Slider>("model-offset-y-slider");
@@ -248,52 +230,44 @@ namespace AeroFlow.UI
             void RefreshAlignmentAndSolver()
             {
                 loader?.RefreshModelPlacement();
-                sim.InitializeIfNeeded();
+                if (sim == null) return;
+                sim.InvalidateBoundaryState();
             }
 
-            void RefreshSolverOnly()
+            var info = _root.Q<Label>("port-info");
+            var diameter = _root.Q<FloatField>("port-diameter");
+            float ReadDiameter(out int index)
             {
-                sim.InitializeIfNeeded();
+                var ports = sim.boundaryManager?.Assignments;
+                index = -1;
+                if (ports == null || ports.Count == 0) return 0;
+                index = 0;
+                for (int i = 0; i < ports.Count; i++)
+                    if (ports[i].type == BoundaryType.Inlet) { index = i; break; }
+                return 2f * ports[index].opening.radius;
             }
 
-            SliderInputBinder.BindFloat(mass, vehicle.massKg, 0, value => vehicle.massKg = Mathf.Clamp(value, 250f, 6000f));
-            SliderInputBinder.BindFloat(wheelbase, vehicle.wheelbaseMeters, 2, value =>
+            if (diameter != null && info != null)
             {
-                vehicle.wheelbaseMeters = Mathf.Clamp(value, 1.5f, 6f);
-                RefreshSolverOnly();
-            });
-            SliderInputBinder.BindFloat(cgHeight, vehicle.cgHeightMeters, 2, value =>
-            {
-                vehicle.cgHeightMeters = Mathf.Clamp(value, 0.15f, 1.5f);
-                RefreshSolverOnly();
-            });
-            SliderInputBinder.BindFloat(rideHeight, vehicle.rideHeightMeters, 3, value =>
-            {
-                vehicle.rideHeightMeters = Mathf.Clamp(value, 0f, 0.5f);
-                RefreshAlignmentAndSolver();
-            });
-            SliderInputBinder.BindFloat(rake, vehicle.rakeAngleDegrees, 2, value =>
-            {
-                vehicle.rakeAngleDegrees = Mathf.Clamp(value, -8f, 8f);
-                RefreshAlignmentAndSolver();
-            });
-
-            if (referenceArea != null)
-            {
-                referenceArea.SetValueWithoutNotify(vehicle.referenceArea);
-                referenceArea.RegisterValueChangedCallback(evt =>
+                info.schedule.Execute(() =>
                 {
-                    vehicle.referenceArea = Mathf.Max(0f, evt.newValue);
-                });
-            }
-
-            if (trackWidth != null)
-            {
-                trackWidth.SetValueWithoutNotify(vehicle.trackWidthMeters);
-                trackWidth.RegisterValueChangedCallback(evt =>
+                    if (sim == null || loader == null || _modelTab.resolvedStyle.display == DisplayStyle.None) return;
+                    float d = ReadDiameter(out int i);
+                    diameter.SetEnabled(d > 0);
+                    info.text = d > 0
+                        ? $"Port {i+1} ({sim.boundaryManager.Assignments[i].type})   {d*1000f:F1} mm\nAllowed diameter {d*0.1f/loader.GetModelScale():G4} to {d*4f/loader.GetModelScale():G4} m"
+                        : "Detect openings before sizing a port.";
+                    if (!(diameter.focusController?.focusedElement is VisualElement focused && (focused == diameter || diameter.Contains(focused))))
+                        diameter.SetValueWithoutNotify(d);
+                }).Every(300);
+                diameter.RegisterValueChangedCallback(evt =>
                 {
-                    vehicle.trackWidthMeters = Mathf.Max(0f, evt.newValue);
-                    RefreshSolverOnly();
+                    if (sim == null || loader == null) return;
+                    float d = ReadDiameter(out _);
+                    if (d <= 0) return;
+                    float scale = loader.GetModelScale() * evt.newValue / d;
+                    if (!(scale >= 0.1f && scale <= 4f)) { diameter.SetValueWithoutNotify(d); return; }
+                    modelScale.value = scale;
                 });
             }
 

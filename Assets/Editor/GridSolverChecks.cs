@@ -1,3 +1,4 @@
+using UnityEngine.UIElements;
 using System;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -23,6 +24,13 @@ public static class GridSolverChecks
             Check(shader, new Vector3(1, 2, 4));
             Debug.Log("Grid checks passed for " + path);
         }
+        // Analytic drag-only solution, rolling load and a speed above the old 120 m/s cap.
+        Near(AeroFlow.Managers.SimulationManager.EstimateTopSpeed(1f, 1f, 2f, 0f, 0f, 1000000f), 100f);
+        Near(AeroFlow.Managers.SimulationManager.EstimateTopSpeed(1f, 1f, 2f, 0f, 0f, 3375000f), 150f);
+        Near(AeroFlow.Managers.SimulationManager.EstimateTopSpeed(1f, 1f, 2f, 1000f, 0.01f,
+            (2500f + 10f * UnityEngine.Physics.gravity.magnitude) * 50f), 50f);
+        Near(AeroFlow.Managers.SimulationManager.EstimateTopSpeed(1f, 1f, 2f, 1000f, 0.01f, 0f), 0f);
+        CheckModelViews();
         CheckWindReset();
         CheckPipeMask();
         foreach (var shader in new[] { AeroFlow.Rendering.RuntimeShaderResolver.FindPressureShader(),
@@ -90,6 +98,25 @@ public static class GridSolverChecks
         {
             UnityEngine.Object.DestroyImmediate(tube);
             UnityEngine.Object.DestroyImmediate(mesh);
+        }
+    }
+
+    static void CheckModelViews()
+    {
+        var root = new VisualElement();
+        var panel = new VisualElement { name = "properties-container" };
+        root.Add(panel);
+        var views = new AeroFlow.UI.PropertiesPanelController(root);
+        foreach (var (key, control) in new[] { ("windtunnel", "apply-road-speed"),
+            ("pipeflow", "port-diameter"), ("machinery", "machinery-zone-radius-slider") })
+        {
+            views.SetActiveView(key);
+            var first = panel.Q(control);
+            if (first == null || (panel.Q("vehicle-mass-slider") != null) != (key == "windtunnel"))
+                throw new Exception("Incorrect model controls in " + key);
+            views.SetActiveView(key);
+            if (panel.Q(control) == null || panel.Q(control) == first)
+                throw new Exception("Reused model bindings in " + key);
         }
     }
 

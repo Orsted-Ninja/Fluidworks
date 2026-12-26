@@ -473,15 +473,7 @@ namespace AeroFlow.Managers
                 }
                 currentReynolds = (fluidDensity * airSpeed * L) / Mathf.Max(viscosity, 0.000001f);
 
-                float rakeRad = wind != null && wind.settings.vehicle != null
-                    ? wind.settings.vehicle.rakeAngleDegrees * Mathf.Deg2Rad
-                    : 0f;
-                float yawRad = angleOfAttack * Mathf.Deg2Rad;
-                currentLiftCoeff = Mathf.Clamp(1.35f * Mathf.Sin(rakeRad * 0.9f), -1.2f, 1.2f);
-
-                float baseCd = EstimateBaseDragCoeff();
-                baseCd *= Mathf.Lerp(1f, 1.35f, Mathf.Abs(Mathf.Sin(yawRad)));
-                currentDragCoeff = baseCd + (currentLiftCoeff * currentLiftCoeff) / Mathf.Max(Mathf.PI * 0.8f, 0.0001f);
+                currentDragCoeff = EstimateGeometryDrag(wind, out currentLiftCoeff);
                 bool hasAeroLoadSample = false;
                 ExternalAeroLoadEstimator.AeroLoadSample aeroLoadSample = default;
 
@@ -1002,7 +994,45 @@ namespace AeroFlow.Managers
             return Mathf.Max(ComputeProjectedArea(modelBounds.size, flowDir), 1e-4f);
         }
 
-        private static float EstimateTopSpeed(
+        private float EstimateGeometryDrag(WindTunnelSimulation3D wind, out float lift)
+        {
+            float rakeRad = wind != null && wind.settings.vehicle != null
+                ? wind.settings.vehicle.rakeAngleDegrees * Mathf.Deg2Rad
+                : 0f;
+            float yawRad = (wind != null ? wind.settings.angleOfAttack : angleOfAttack) * Mathf.Deg2Rad;
+            lift = Mathf.Clamp(1.35f * Mathf.Sin(rakeRad * 0.9f), -1.2f, 1.2f);
+
+            float baseCd = EstimateBaseDragCoeff();
+            baseCd *= Mathf.Lerp(1f, 1.35f, Mathf.Abs(Mathf.Sin(yawRad)));
+            return baseCd + (lift * lift) / Mathf.Max(Mathf.PI * 0.8f, 0.0001f);
+        }
+
+        public bool TryEstimateRoadSpeed(WindTunnelSimulation3D wind, out float speed, out float dragArea, out bool sampled)
+        {
+            speed = dragArea = 0f;
+            sampled = false;
+            if (wind == null || wind.settings.vehicle == null ||
+                !RuntimeModelLookup.TryGetRenderableBounds(out var bounds)) return false;
+
+            var vehicle = wind.settings.vehicle;
+            float area = ResolveVehicleReferenceArea(wind, bounds, true);
+            float cd = EstimateGeometryDrag(wind, out _);
+            if (externalAeroEstimator != null && externalAeroEstimator.TryGetAeroLoadSample(out var sample)
+                && sample.dragCoeff > 0f && sample.referenceArea > 0f
+                && (vehicle.referenceArea <= 0f || Mathf.Approximately(vehicle.referenceArea, sample.referenceArea)))
+            {
+                cd = sample.dragCoeff;
+                area = sample.referenceArea;
+                sampled = true;
+            }
+            dragArea = area * cd;
+            if (!(dragArea > 0f) || float.IsInfinity(dragArea)) return false;
+            speed = EstimateTopSpeed(wind.settings.airDensity, cd, area, vehicle.massKg,
+                vehicle.rollingResistanceCoeff, vehicle.enginePowerKw * 1000f * vehicle.drivetrainEfficiency);
+            return !float.IsNaN(speed) && !float.IsInfinity(speed);
+        }
+
+        public static float EstimateTopSpeed(
             float rho,
             float dragCoeff,
             float referenceArea,
@@ -1010,14 +1040,15 @@ namespace AeroFlow.Managers
             float rollingResistanceCoeff,
             float powerAtWheels)
         {
-            if (powerAtWheels <= 1f || dragCoeff <= 0f || referenceArea <= 0f)
+            if (powerAtWheels <= 0f || rho <= 0f || dragCoeff <= 0f || referenceArea <= 0f)
             {
                 return 0f;
             }
 
             float rollingForce = Mathf.Max(0f, massKg) * UnityEngine.Physics.gravity.magnitude * Mathf.Max(0f, rollingResistanceCoeff);
             float low = 0f;
-            float high = 120f;
+            // With nonnegative rolling resistance the drag-only solution bounds speed.
+            float high = Mathf.Pow(powerAtWheels / (0.5f * rho * dragCoeff * referenceArea), 1f / 3f);
 
             for (int i = 0; i < 48; i++)
             {

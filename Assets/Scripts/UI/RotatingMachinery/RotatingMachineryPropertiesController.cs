@@ -58,7 +58,7 @@ namespace AeroFlow.UI
             BindDiagnostics();
             BindTabs();
             BindModelActions(loader);
-            BindVehicleProperties(_sim, loader);
+            BindModelGeometry(_sim, loader);
         }
 
         private void BindTabs()
@@ -166,13 +166,12 @@ namespace AeroFlow.UI
             SliderInputBinder.BindFloat(_rpmSlider, _sim.settings.angularVelocityRPM, 0, value =>
             {
                 _sim.settings.angularVelocityRPM = Mathf.Clamp(value, 10f, 10000f);
-                UpdateTipSpeedRatioFromRpm();
                 SyncMotionControls();
             });
 
             SliderInputBinder.BindFloat(_tipSpeedRatioSlider, _sim.settings.tipSpeedRatio, 2, value =>
             {
-                _sim.settings.tipSpeedRatio = Mathf.Clamp(value, 0.1f, 20f);
+                _sim.settings.tipSpeedRatio = Mathf.Max(value, 0f);
                 UpdateRpmFromTipSpeedRatio();
                 SyncMotionControls();
             });
@@ -195,7 +194,6 @@ namespace AeroFlow.UI
             SliderInputBinder.BindFloat(zoneRadius, _sim.settings.rotatingZoneRadius, 2, value =>
             {
                 _sim.settings.rotatingZoneRadius = Mathf.Clamp(value, 0.1f, 5f);
-                UpdateRpmFromTipSpeedRatio();
                 SyncMotionControls();
             });
 
@@ -222,7 +220,6 @@ namespace AeroFlow.UI
             SliderInputBinder.BindFloat(inletVel, _sim.settings.inletVelocity, 2, value =>
             {
                 _sim.settings.inletVelocity = Mathf.Clamp(value, 0.1f, 80f);
-                UpdateRpmFromTipSpeedRatio();
                 SyncMotionControls();
             });
 
@@ -363,26 +360,13 @@ namespace AeroFlow.UI
             }
         }
 
-        private void BindVehicleProperties(RotatingMachinerySimulation3D sim, RuntimeModelLoader loader)
+        private void BindModelGeometry(RotatingMachinerySimulation3D sim, RuntimeModelLoader loader)
         {
             if (sim == null)
             {
                 return;
             }
 
-            if (sim.settings.vehicle == null)
-            {
-                sim.settings.vehicle = new WindTunnelVehicleProperties();
-            }
-
-            var vehicle = sim.settings.vehicle;
-            var mass = _root.Q<Slider>("vehicle-mass-slider");
-            var wheelbase = _root.Q<Slider>("vehicle-wheelbase-slider");
-            var cgHeight = _root.Q<Slider>("vehicle-cg-height-slider");
-            var rideHeight = _root.Q<Slider>("vehicle-ride-height-slider");
-            var rake = _root.Q<Slider>("vehicle-rake-slider");
-            var referenceArea = _root.Q<FloatField>("vehicle-reference-area-field");
-            var trackWidth = _root.Q<FloatField>("vehicle-track-width-field");
             var modelScale = _root.Q<Slider>("model-scale-slider");
             var offsetX = _root.Q<Slider>("model-offset-x-slider");
             var offsetY = _root.Q<Slider>("model-offset-y-slider");
@@ -391,32 +375,18 @@ namespace AeroFlow.UI
             void RefreshAlignmentAndSolver()
             {
                 loader?.RefreshModelPlacement();
-                _sim.InitializeIfNeeded();
+                if (sim == null) return;
+                sim.InitializeIfNeeded();
             }
 
-            SliderInputBinder.BindFloat(mass, vehicle.massKg, 0, value => vehicle.massKg = Mathf.Clamp(value, 250f, 6000f));
-            SliderInputBinder.BindFloat(wheelbase, vehicle.wheelbaseMeters, 2, value => vehicle.wheelbaseMeters = Mathf.Clamp(value, 1.5f, 6f));
-            SliderInputBinder.BindFloat(cgHeight, vehicle.cgHeightMeters, 2, value => vehicle.cgHeightMeters = Mathf.Clamp(value, 0.15f, 1.5f));
-            SliderInputBinder.BindFloat(rideHeight, vehicle.rideHeightMeters, 3, value => vehicle.rideHeightMeters = Mathf.Clamp(value, 0f, 0.5f));
-            SliderInputBinder.BindFloat(rake, vehicle.rakeAngleDegrees, 2, value => vehicle.rakeAngleDegrees = Mathf.Clamp(value, -8f, 8f));
-
-            if (referenceArea != null)
+            var info = _root.Q<Label>("shaft-info");
+            info?.schedule.Execute(() =>
             {
-                referenceArea.SetValueWithoutNotify(vehicle.referenceArea);
-                referenceArea.RegisterValueChangedCallback(evt =>
-                {
-                    vehicle.referenceArea = Mathf.Max(0f, evt.newValue);
-                });
-            }
-
-            if (trackWidth != null)
-            {
-                trackWidth.SetValueWithoutNotify(vehicle.trackWidthMeters);
-                trackWidth.RegisterValueChangedCallback(evt =>
-                {
-                    vehicle.trackWidthMeters = Mathf.Max(0f, evt.newValue);
-                });
-            }
+                if (sim == null || _modelTab.resolvedStyle.display == DisplayStyle.None) return;
+                float rpm = sim.settings.angularVelocityRPM;
+                float edgeSpeed = Mathf.Abs(rpm) * Mathf.PI / 30f * sim.settings.rotatingZoneRadius;
+                info.text = $"{rpm:F0} rpm   |   Zone edge {edgeSpeed:F2} m/s\nZone dimensions define the rotating region. Model scale changes the mesh.";
+            }).Every(300);
 
             if (modelScale != null)
             {
@@ -510,6 +480,11 @@ namespace AeroFlow.UI
         private void ApplyPreset(RotatoryApplicationType preset)
         {
             _sim.ApplyPreset(preset);
+            var settings = _sim.settings;
+            _root.Q<Slider>("machinery-inlet-velocity-slider")?.SetValueWithoutNotify(settings.inletVelocity);
+            _root.Q<Slider>("machinery-zone-radius-slider")?.SetValueWithoutNotify(settings.rotatingZoneRadius);
+            _root.Q<Slider>("machinery-zone-height-slider")?.SetValueWithoutNotify(settings.rotatingZoneHalfHeight);
+            _root.Q<Slider>("machinery-zone-offset-slider")?.SetValueWithoutNotify(settings.rotatingZoneAxisOffset);
         }
 
         private void SyncMotionControls()
@@ -540,7 +515,11 @@ namespace AeroFlow.UI
             float tsr = omega * radius / Mathf.Max(_sim.settings.inletVelocity, 1e-3f);
             _sim.settings.tipSpeedRatio = tsr;
             if (_tipSpeedRatioSlider != null)
+            {
+                if (_tipSpeedRatioSlider.lowValue != 0f) _tipSpeedRatioSlider.lowValue = 0f;
+                if (tsr > _tipSpeedRatioSlider.highValue) _tipSpeedRatioSlider.highValue = Mathf.Ceil(tsr);
                 _tipSpeedRatioSlider.SetValueWithoutNotify(tsr);
+            }
         }
 
         private void UpdateRpmFromTipSpeedRatio()

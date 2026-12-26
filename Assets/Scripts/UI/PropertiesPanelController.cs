@@ -50,7 +50,11 @@ namespace AeroFlow.UI
             if (_container == null) return;
             viewKey = NormalizeViewKey(viewKey);
             
-            if (_activeViewKey == viewKey && _container.childCount > 0) return;
+            // Model controls capture the active registry, offsets and simulation in callbacks.
+            // Rebinding the previous tree would retain those references after a model swap.
+            bool modelView = viewKey == "windtunnel" || viewKey == "pipeflow"
+                || viewKey == "pipeflowmodel" || viewKey == "machinery";
+            if (!modelView && _activeViewKey == viewKey && _container.childCount > 0) return;
 
             // Clear the previous view
             _container.Clear();

@@ -450,6 +450,8 @@ namespace AeroFlow.UI
         internal void RefreshWindProject(string mode)
         {
             ApplyVisualizationMode(mode);
+            _propertiesPanelController?.SetActiveView("windtunnel");
+            _activePanelKey = "windtunnel";
             _propertiesPanelController?.BindWindTunnelControls();
         }
 
@@ -527,6 +529,8 @@ namespace AeroFlow.UI
             }
 
             ApplyVisualizationMode(wind.settings.visualizationMode);
+            _propertiesPanelController?.SetActiveView("windtunnel");
+            _activePanelKey = "windtunnel";
             _propertiesPanelController?.BindWindTunnelControls();
         }
 

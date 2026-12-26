@@ -44,7 +44,6 @@ namespace AeroFlow.Sim3D.RotatingMachinery
         public string visualizationMode = WindTunnelSimulation3D.VisualizationStreamlines;
         public float timeScale = 1.0f;
         public int iterationsPerFrame = 4;
-        public WindTunnelVehicleProperties vehicle = new WindTunnelVehicleProperties();
     }
 
     [System.Serializable]

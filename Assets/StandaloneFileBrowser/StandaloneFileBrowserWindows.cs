@@ -4,6 +4,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Text;
 using UnityEngine;
 
@@ -17,9 +20,89 @@ namespace SFB
             return RunDialogForPaths(script);
         }
 
-        public void OpenFilePanelAsync(string title, string directory, ExtensionFilter[] extensions, bool multiselect, Action<string[]> cb)
+        public async void OpenFilePanelAsync(string title, string directory, ExtensionFilter[] extensions, bool multiselect, Action<string[]> cb)
         {
-            cb?.Invoke(OpenFilePanel(title, directory, extensions, multiselect));
+            if (cb == null) return;
+            string[] paths;
+            try
+            {
+                if (multiselect)
+                    paths = await Task.Run(() => OpenFilePanel(title, directory, extensions, true));
+                else
+                    paths = await PickSingleFile(GetActiveWindow(), title, NormalizeDirectory(directory),
+                        BuildDialogFilter(extensions).Replace('|', '\0') + "\0\0");
+            }
+            catch (Exception error)
+            {
+                UnityEngine.Debug.LogError("[StandaloneFileBrowser] " + error.Message);
+                paths = Array.Empty<string>();
+            }
+            // Resume on Unity's synchronization context, including cancellation.
+            cb(paths);
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct OpenFileName
+        {
+            public int size;
+            public IntPtr owner, instance, filter, customFilter;
+            public int maxCustomFilter, filterIndex;
+            public IntPtr file;
+            public int maxFile;
+            public IntPtr fileTitle;
+            public int maxFileTitle;
+            public string initialDirectory, title;
+            public int flags;
+            public ushort fileOffset, fileExtension;
+            public IntPtr defaultExtension, customData, hook, templateName, reserved;
+            public int reservedFlags, flagsEx;
+        }
+
+        [DllImport("user32.dll")] private static extern IntPtr GetActiveWindow();
+        [DllImport("comdlg32.dll", ExactSpelling = true)]
+        private static extern bool GetOpenFileNameW(ref OpenFileName dialog);
+        [DllImport("comdlg32.dll")] private static extern int CommDlgExtendedError();
+
+        // The native dialog needs an STA thread. Keep the Unity message pump responsive
+        // and let Windows own modality and close the picker with the player.
+        private static Task<string[]> PickSingleFile(IntPtr owner, string title, string directory, string filter)
+        {
+            var result = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var worker = new Thread(() =>
+            {
+                IntPtr buffer = IntPtr.Zero, patterns = IntPtr.Zero;
+                try
+                {
+                    const int capacity = 32768;
+                    buffer = Marshal.AllocHGlobal(capacity * sizeof(char));
+                    Marshal.WriteInt16(buffer, 0);
+                    patterns = Marshal.StringToHGlobalUni(filter);
+                    var dialog = new OpenFileName
+                    {
+                        size = Marshal.SizeOf<OpenFileName>(), owner = owner, title = title,
+                        initialDirectory = directory, file = buffer, maxFile = capacity,
+                        filter = patterns, filterIndex = 1,
+                        flags = 0x80000 | 0x1000 | 0x800 | 0x8 // Explorer, existing file/path, no cwd change
+                    };
+                    if (GetOpenFileNameW(ref dialog))
+                        result.SetResult(new[] { Marshal.PtrToStringUni(buffer) });
+                    else
+                    {
+                        int code = CommDlgExtendedError();
+                        if (code != 0) throw new InvalidOperationException($"Windows file picker error 0x{code:X}");
+                        result.SetResult(Array.Empty<string>());
+                    }
+                }
+                catch (Exception error) { result.TrySetException(error); }
+                finally
+                {
+                    Marshal.FreeHGlobal(patterns);
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }) { IsBackground = true };
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
+            return result.Task;
         }
 
         public string[] OpenFolderPanel(string title, string directory, bool multiselect)

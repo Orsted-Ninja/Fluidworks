@@ -17,7 +17,6 @@ namespace AeroFlow.Sim3D.PipeFlow
         public float turbulenceIntensity = 1.0f;
         public float timeScale = 1.0f;
         public int iterationsPerFrame = 4;
-        public WindTunnelVehicleProperties vehicle = new WindTunnelVehicleProperties();
     }
 
     [System.Serializable]
@@ -336,6 +335,7 @@ namespace AeroFlow.Sim3D.PipeFlow
         {
             if (!isInitialized) return;
 
+            if (boundaryManager != null) boundaryManager.SyncPortGeometry();
             Bounds domain = GetDomainBounds();
             Vector3 boundsCenter = domain.center;
             Vector3 boundsSize = domain.size;
@@ -497,7 +497,12 @@ namespace AeroFlow.Sim3D.PipeFlow
                 foreach (var assignment in boundaryManager.Assignments)
                 {
                     signature = signature * 31 + (int)assignment.type;
-                    signature = signature * 31 + (assignment.opening?.GetHashCode() ?? 0);
+                    var port = assignment.opening;
+                    if (port == null) continue;
+                    signature = signature * 31 + port.GetHashCode();
+                    signature = signature * 31 + port.centroid.GetHashCode();
+                    signature = signature * 31 + port.normal.GetHashCode();
+                    signature = signature * 31 + port.radius.GetHashCode();
                 }
             if (hasObstacleMaskSignature && signature == obstacleMaskSignature)
                 return;
