@@ -17,6 +17,8 @@ namespace AeroFlow.Sim3D.PipeFlow
     public class BoundaryAssignment
     {
         public int openingIndex;
+        public float inletOverride; // zero follows the common inlet setting
+        public bool leak; // tagged ambient outlet, included in total discharge
         public BoundaryType type = BoundaryType.Unassigned;
         public DetectedOpening opening;
         [System.NonSerialized] public GameObject capObject;
@@ -93,6 +95,16 @@ namespace AeroFlow.Sim3D.PipeFlow
         {
             if (index < 0 || index >= assignments.Count) return;
             assignments[index].type = type;
+            assignments[index].leak = false;
+            UpdateCapMaterials();
+            OnAssignmentsChanged?.Invoke();
+        }
+
+        public void SetLeak(int index)
+        {
+            if (index < 0 || index >= assignments.Count) return;
+            assignments[index].type = BoundaryType.Outlet;
+            assignments[index].leak = true;
             UpdateCapMaterials();
             OnAssignmentsChanged?.Invoke();
         }

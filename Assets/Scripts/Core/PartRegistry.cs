@@ -64,10 +64,12 @@ namespace AeroFlow.Core
                 return;
             }
 
+            hubLocal = null;
             part.segmentationCollection = collection;
             ApplyMotionForCollection(part);
             if (applyVisuals)
             {
+                RecenterShaft();
                 ApplySegmentationVisuals();
             }
         }
@@ -166,9 +168,95 @@ namespace AeroFlow.Core
             }
         }
 
+        // A tower and a broad elevated disc are stronger evidence than thinness
+        // alone. Importers often give every component the same local origin.
+        public Vector3 DiscAxisLocal { get; private set; }
+        Vector3? hubLocal;
+        public Vector3 ShaftCenter => hubLocal.HasValue ? transform.TransformPoint(hubLocal.Value) : transform.position;
+
+        public bool IdentifyMountedRotor()
+        {
+            if (parts.Count < 2) return false;
+            var bounds = new Dictionary<PartInfo, Bounds>();
+            Bounds all = default;
+            foreach (var part in parts)
+            {
+                var filter = part.partTransform.GetComponent<MeshFilter>();
+                if (filter == null || filter.sharedMesh == null) continue;
+                var matrix = transform.worldToLocalMatrix * filter.transform.localToWorldMatrix;
+                var mesh = filter.sharedMesh.bounds;
+                var b = new Bounds(matrix.MultiplyPoint3x4(mesh.center), Vector3.zero);
+                for (int i = 0; i < 8; i++)
+                    b.Encapsulate(matrix.MultiplyPoint3x4(mesh.center + Vector3.Scale(mesh.extents,
+                        new Vector3((i&1)==0 ? -1 : 1, (i&2)==0 ? -1 : 1, (i&4)==0 ? -1 : 1))));
+                if (bounds.Count == 0) all = b; else all.Encapsulate(b);
+                bounds.Add(part, b);
+            }
+            PartInfo disc = null;
+            int axis = 0;
+            float best = 0f;
+            foreach (var pair in bounds)
+            {
+                var b = pair.Value;
+                int thin = b.size.x < b.size.z ? 0 : 2;
+                float width = b.size[2 - thin];
+                float height = b.size.y;
+                if (height < all.size.y * 0.45f || b.min.y < all.min.y + all.size.y * 0.03f ||
+                    b.center.y < all.center.y || Mathf.Min(width, height) < Mathf.Max(width, height) * 0.72f ||
+                    b.size[thin] > 0.42f * Mathf.Min(width, height) || width * height <= best) continue;
+                disc = pair.Key;
+                axis = thin;
+                best = width * height;
+            }
+            if (disc == null) return false;
+            DiscAxisLocal = axis == 0 ? Vector3.right : Vector3.forward;
+            foreach (var part in parts)
+                SetPartCollection(part, part == disc ? PartSegmentationCollection.RotatingBlade :
+                    PartSegmentationCollection.StaticStructure, false);
+
+            var rotor = bounds[disc];
+            var center = rotor.center;
+            // Prefer a narrow shaft protruding from the wheel over the midpoint
+            // of asymmetric sail tips. Require an actual cluster near the axis.
+            var mf = disc.partTransform.GetComponent<MeshFilter>();
+            if (mf.sharedMesh.isReadable)
+            {
+                var matrix = transform.worldToLocalMatrix * mf.transform.localToWorldMatrix;
+                var points = mf.sharedMesh.vertices;
+                var sum = Vector3.zero;
+                int count = 0;
+                foreach (var vertex in points)
+                {
+                    var point = matrix.MultiplyPoint3x4(vertex);
+                    var delta = point - center;
+                    if (Mathf.Abs(delta[axis]) < rotor.extents[axis] * 0.7f ||
+                        Vector3.ProjectOnPlane(delta, DiscAxisLocal).magnitude > rotor.size.y * 0.05f) continue;
+                    sum += point;
+                    count++;
+                }
+                if (count >= 8) center += Vector3.ProjectOnPlane(sum / count - center, DiscAxisLocal);
+            }
+            hubLocal = center;
+            Debug.Log($"[Shaft] Mounted rotor {disc.partId}, local axis {DiscAxisLocal}, hub {center}");
+            return true;
+        }
+
+        public void RecenterShaft()
+        {
+            bool any = false;
+            Bounds moving = default;
+            foreach (var part in parts)
+                if (part.motionSettings.motionType == PartMotionType.ConstantRotation && TryGetPartBounds(part, out var b))
+                {
+                    if (any) moving.Encapsulate(b); else moving = b;
+                    any = true;
+                }
+            hubLocal = any ? transform.InverseTransformPoint(moving.center) : Vector3.zero;
+        }
+
         public void AutoIdentifyParts()
         {
-            if (parts.Count == 0) return;
+            if (parts.Count == 0 || IdentifyMountedRotor()) return;
 
             if (!TryGetCombinedBounds(out var modelBounds))
             {
@@ -232,13 +320,12 @@ namespace AeroFlow.Core
                 var motion = staticParts[i].motionSettings;
                 if (motion == null) continue;
 
-                if (motion.motionType == PartMotionType.Static)
-                {
-                    motion.ClearWorldPivot();
-                }
+                motion.motionType = PartMotionType.Static;
+                motion.ClearWorldPivot();
                 staticParts[i].segmentationCollection = PartSegmentationCollection.StaticStructure;
             }
 
+            RecenterShaft();
             ApplySegmentationVisuals();
         }
 

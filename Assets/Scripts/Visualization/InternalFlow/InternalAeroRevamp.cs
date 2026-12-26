@@ -5,7 +5,7 @@ using AeroFlow.Sim3D.PipeFlow;
 
 namespace AeroFlow.Visualization
 {
-    public enum OpeningType { Inlet, Outlet }
+    public enum OpeningType { Inlet, Outlet, Closed }
 
     [System.Serializable]
     public class FlowOpening
@@ -23,8 +23,8 @@ namespace AeroFlow.Visualization
     public class InternalAeroRevamp : MonoBehaviour
     {
         [Header("Flow Visualization")]
-        public int streamlineCount = 24;
-        public int pointsPerLine = 256;
+        public int streamlineCount = 56;
+        public int pointsPerLine = 512;
         public float lineWidth = 0.02f;
         public float flowSpeed = 1.5f;
         public Material streamlineMaterial;
@@ -135,9 +135,11 @@ namespace AeroFlow.Visualization
             bool needsRebuild = detected.Count != openings.Count;
             for (int i = 0; !needsRebuild && i < detected.Count; i++)
             {
-                bool inlet = boundaryManager != null && i < boundaryManager.Assignments.Count &&
-                    boundaryManager.Assignments[i].type == Sim3D.PipeFlow.BoundaryType.Inlet;
-                needsRebuild = inlet != (openings[i].type == OpeningType.Inlet) ||
+                var role = boundaryManager != null && i < boundaryManager.Assignments.Count
+                    ? boundaryManager.Assignments[i].type : BoundaryType.Unassigned;
+                var expected = role == BoundaryType.Inlet ? OpeningType.Inlet :
+                    role == BoundaryType.Outlet ? OpeningType.Outlet : OpeningType.Closed;
+                needsRebuild = expected != openings[i].type ||
                     openings[i].position != detected[i].position || openings[i].normal != detected[i].normal ||
                     openings[i].radius != detected[i].radius;
             }
@@ -160,6 +162,7 @@ namespace AeroFlow.Visualization
                 if (boundaryManager != null && i < boundaryManager.Assignments.Count)
                 {
                     var assignment = boundaryManager.Assignments[i];
+                    if (assignment.type == BoundaryType.Unassigned) type = OpeningType.Closed;
                     if (assignment.type == Sim3D.PipeFlow.BoundaryType.Inlet)
                     {
                         type = OpeningType.Inlet;
@@ -257,9 +260,11 @@ namespace AeroFlow.Visualization
             if (trace == null || trace.Length != pointsPerLine) trace = new Vector3[pointsPerLine];
             speedColors ??= MakeVelocityGradient();
             // Seed streamlines from inlet opening(s)
+            var outlets = new List<FlowOpening>();
             var inlets = new List<FlowOpening>();
             foreach (var op in openings)
                 if (op.type == OpeningType.Inlet) inlets.Add(op);
+                else if (op.type == OpeningType.Outlet) outlets.Add(op);
             if (inlets.Count == 0)
             {
                 foreach (var l in _lines) if (l != null) l.positionCount = 0;
@@ -272,8 +277,11 @@ namespace AeroFlow.Visualization
                 var lr = _lines[i];
                 if (lr == null) continue;
 
-                // Pick an inlet to seed from
-                var inlet = inlets[i % inlets.Count];
+                // A small discharge can be missed by all upstream seeds.
+                // Trace back from each exit too, then restore flow direction.
+                bool backward = i % 3 == 2 && outlets.Count > 0;
+                var inlet = backward ? outlets[(i / 3) % outlets.Count] : inlets[(i - i / 3) % inlets.Count];
+                float direction = backward ? -1f : 1f;
 
                 // Seed position: fixed disk around the inlet center within radius
                 float angle = (i * 137.50776f) * Mathf.Deg2Rad;
@@ -297,17 +305,18 @@ namespace AeroFlow.Visualization
                     if (!float.IsFinite(speed) || speed < 0.001f) break;
                     totalSpeed += speed;
                     trace[count++] = pos;
-                    Vector3 mid = pos + vel * (0.5f * stepLen / speed);
+                    Vector3 mid = pos + vel * (direction * 0.5f * stepLen / speed);
                     if (!IsInFluidDomain(mid)) break;
                     Vector3 midVel = SampleVelocity(mid);
                     if (midVel.sqrMagnitude < 1e-6f) break;
-                    pos += midVel.normalized * stepLen;
+                    pos += midVel.normalized * (direction * stepLen);
                 }
 
                 lr.positionCount = count < 2 ? 0 : count;
                 if (count < 2) continue;
+                if (backward) System.Array.Reverse(trace, 0, count);
                 lr.SetPositions(trace);
-                float maxV = Mathf.Max(_sim.settings.inletVelocity * 1.5f, 0.001f);
+                float maxV = Mathf.Max(_sim.PeakInletSpeed() * 1.5f, 0.001f);
                 Color color = speedColors.Evaluate(Mathf.Clamp01(totalSpeed / (count * maxV)));
                 lr.startColor = lr.endColor = color;
                 lr.startWidth = lr.endWidth = Mathf.Min(lineWidth, inlet.radius * 0.043f);
@@ -361,13 +370,14 @@ namespace AeroFlow.Visualization
         {
             if (_sim == null) return false;
             var mask = _sim.GetObstacleMask();
-            if (mask == null) return true;
+            if (mask == null) return false;
 
             Vector3 uv = new Vector3(
                 (worldPos.x - _fieldOrigin.x) / Mathf.Max(_fieldCellSize.x * _fieldSizeX, 1e-3f),
                 (worldPos.y - _fieldOrigin.y) / Mathf.Max(_fieldCellSize.y * _fieldSizeY, 1e-3f),
                 (worldPos.z - _fieldOrigin.z) / Mathf.Max(_fieldCellSize.z * _fieldSizeZ, 1e-3f));
 
+            if (uv.x < 0 || uv.y < 0 || uv.z < 0 || uv.x >= 1 || uv.y >= 1 || uv.z >= 1) return false;
             int x = Mathf.Clamp(Mathf.FloorToInt(uv.x * _fieldSizeX), 0, _fieldSizeX - 1);
             int y = Mathf.Clamp(Mathf.FloorToInt(uv.y * _fieldSizeY), 0, _fieldSizeY - 1);
             int z = Mathf.Clamp(Mathf.FloorToInt(uv.z * _fieldSizeZ), 0, _fieldSizeZ - 1);

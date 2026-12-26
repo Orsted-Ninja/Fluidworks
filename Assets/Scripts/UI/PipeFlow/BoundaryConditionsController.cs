@@ -210,7 +210,7 @@ namespace AeroFlow.UI
                 }
                 else
                 {
-                    _statusLabel.text = "Green = inlet. Red = outlet.";
+                    _statusLabel.text = "Green in, red out (0 Pa gauge). Blue closed.";
                 }
             }
 
@@ -271,7 +271,7 @@ namespace AeroFlow.UI
                 info.style.flexGrow = 1;
                 info.style.minWidth = 112;
 
-                var title = new Label($"Opening {i + 1}");
+                var title = new Label($"Opening {i + 1}" + (a.type == BoundaryType.Unassigned ? "   Closed" : ""));
                 title.style.fontSize = 11;
                 title.style.color = new Color(0.88f, 0.93f, 1f);
                 title.style.unityFontStyleAndWeight = FontStyle.Bold;
@@ -287,7 +287,7 @@ namespace AeroFlow.UI
 
                 if (a.type != BoundaryType.Unassigned)
                 {
-                    var badge = new Label(a.type == BoundaryType.Inlet ? "INLET" : "OUTLET");
+                    var badge = new Label(a.type == BoundaryType.Inlet ? "INLET" : a.leak ? "LEAK TO AMBIENT" : "OUTLET");
                     badge.style.fontSize = 8;
                     badge.style.paddingLeft = 4;
                     badge.style.paddingRight = 4;
@@ -335,6 +335,9 @@ namespace AeroFlow.UI
                 var outlet = new Button(() => Assign(idx, BoundaryType.Outlet)) { text = "Outlet" };
                 actions.Add(inlet);
                 actions.Add(outlet);
+                actions.Add(new Button(() => _manager.SetLeak(idx)) {
+                    text = "Leak", tooltip = "Tag this opening as a known escape path to 0 Pa gauge. Included in total outflow."
+                });
 
                 if (a.type != BoundaryType.Unassigned)
                 {
@@ -353,11 +356,25 @@ namespace AeroFlow.UI
                     clearBtn.style.borderTopRightRadius = 3;
                     clearBtn.style.borderBottomLeftRadius = 3;
                     clearBtn.style.borderBottomRightRadius = 3;
-                    clearBtn.tooltip = "Clear assignment";
+                    clearBtn.text = "X";
+                    clearBtn.tooltip = "Close this port";
                     clearBtn.clicked += () => _manager?.SetBoundaryType(idx, BoundaryType.Unassigned);
                     actions.Add(clearBtn);
                 }
 
+                if (a.type == BoundaryType.Inlet)
+                {
+                    var speed = new FloatField("m/s (0 = default)") { value = a.inletOverride, isDelayed = true };
+                    speed.style.width = Length.Percent(100);
+                    speed.labelElement.style.minWidth = 100;
+                    speed.RegisterValueChangedCallback(evt =>
+                    {
+                        a.inletOverride = float.IsFinite(evt.newValue) ? Mathf.Clamp(evt.newValue, 0f, 50f) : 0f;
+                        speed.SetValueWithoutNotify(a.inletOverride);
+                        Object.FindFirstObjectByType<PipeFlowSimulation3D>()?.InvalidateBoundaryState();
+                    });
+                    row.Add(speed);
+                }
                 _openingsList.Add(row);
             }
         }

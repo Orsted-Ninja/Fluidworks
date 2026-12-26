@@ -32,6 +32,7 @@ public static class GridSolverChecks
             (2500f + 10f * UnityEngine.Physics.gravity.magnitude) * 50f), 50f);
         Near(AeroFlow.Managers.SimulationManager.EstimateTopSpeed(1f, 1f, 2f, 1000f, 0.01f, 0f), 0f);
         CheckStudyPhysics();
+        CheckRotorSelection();
         CheckModelViews();
         CheckWindReset();
         CheckPipeMask();
@@ -101,6 +102,35 @@ public static class GridSolverChecks
             UnityEngine.Object.DestroyImmediate(tube);
             UnityEngine.Object.DestroyImmediate(mesh);
         }
+    }
+
+    static void CheckRotorSelection()
+    {
+        var root = new GameObject("Assembly");
+        try
+        {
+            GameObject ComponentAt(Vector3 center, Vector3 size)
+            {
+                var obj = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                obj.transform.SetParent(root.transform);
+                obj.transform.position = center;
+                obj.transform.localScale = size;
+                return obj;
+            }
+            var basePlate = ComponentAt(Vector3.zero, new Vector3(2f, 0.08f, 2f));
+            ComponentAt(Vector3.up, new Vector3(0.5f, 2f, 0.5f));
+            var rotor = ComponentAt(new Vector3(0, 2, 0.5f), new Vector3(2, 2, 0.4f));
+            var registry = root.AddComponent<AeroFlow.Core.PartRegistry>();
+            registry.Rebuild(root.transform, false);
+            registry.AutoIdentifyParts();
+            if (registry.DiscAxisLocal != Vector3.forward ||
+                basePlate.GetComponent<AeroFlow.Core.PartMotionSettings>().motionType != AeroFlow.Core.PartMotionType.Static ||
+                rotor.GetComponent<AeroFlow.Core.PartMotionSettings>().motionType != AeroFlow.Core.PartMotionType.ConstantRotation)
+                throw new Exception("Mounted rotor selected the wrong part or axis");
+            Near(registry.ShaftCenter.y, 2f);
+            Debug.Log("Mounted rotor checks passed.");
+        }
+        finally { UnityEngine.Object.DestroyImmediate(root); }
     }
 
     static void CheckStudyPhysics()
@@ -218,6 +248,7 @@ public static class GridSolverChecks
         foreach (int k in new[] { div, jac }) shader.SetBuffer(k, "ObstacleMask", mask);
         if (shader.name == "PipeFlow3D")
         {
+            shader.SetFloat("pressureRescale", 0f);
             shader.SetBuffer(diff, "ObstacleMask", mask);
             foreach (int k in new[] { diff, div, jac }) shader.SetBuffer(k, "OpeningMask", mask);
             shader.SetBuffer(jac, "OpeningTypes", mask);

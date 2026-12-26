@@ -1,13 +1,13 @@
 <ui:UXML xmlns:ui="UnityEngine.UIElements">
     <ui:VisualElement name="analysis-view">
-        <ui:Label text="Results computation is manual. Enable it only when you want to inspect or export updated values." class="property-group-header" style="white-space: normal; font-size: 10px; color: #aaaaaa; margin-bottom: 8px;" />
+        <ui:Label text="Recording collects live samples for time-series export." class="property-group-header" style="white-space: normal; font-size: 10px; color: #aaaaaa; margin-bottom: 8px;" />
         <ui:VisualElement name="results-control-panel" class="button-row" style="margin-bottom: 12px;">
             <ui:Button name="results-compute-toggle-button" text="Start Results Computation" tooltip="Enable live results calculation while this tab is open" />
             <ui:Label name="results-compute-status-label" text="Results computation is paused." style="align-self: center; flex-grow: 1; white-space: normal; color: #aaaaaa;" />
         </ui:VisualElement>
 
         <!-- AERO COEFFICIENTS -->
-        <ui:Label text="Aerodynamic Coefficients" class="property-group-header" />
+        <ui:Label name="results-primary" text="Aerodynamic Coefficients" class="property-group-header" />
         <ui:VisualElement name="metrics-panel" class="metrics-panel">
             <ui:Label name="drag-value" text="Cd (Drag):  0.000" />
             <ui:Label name="lift-value" text="Cl (Lift):  0.000" />
@@ -17,7 +17,7 @@
         </ui:VisualElement>
 
         <!-- FORCES & MOMENTS -->
-        <ui:Label text="Forces &amp; Moments" class="property-group-header" style="margin-top: 14px;" />
+        <ui:Label name="results-secondary" text="Forces &amp; Moments" class="property-group-header" style="margin-top: 14px;" />
         <ui:VisualElement class="metrics-panel">
             <ui:Label name="reference-area-value" text="Frontal Area:  0.00 m²" />
             <ui:Label name="drag-force-value" text="Drag Force:  0 N" />
@@ -52,7 +52,7 @@
             <ui:Label name="navier-divergence-label" text="Divergence: 0.00E+0" />
         </ui:VisualElement>
 
-        <!-- ML MODEL QUALITY ANALYSIS -->
+        <ui:VisualElement name="aero-analysis">
         <ui:Label text="Model Quality Analysis (ML)" class="property-group-header" style="margin-top: 14px;" />
         <ui:VisualElement name="model-quality-panel" class="assessment-panel">
             <ui:Label name="model-quality-score-label" text="Overall Score: -" />
@@ -73,6 +73,7 @@
             <ui:Label name="model-improvements-label" text="Load a model to see suggestions..." style="white-space: normal;" />
         </ui:VisualElement>
 
+        </ui:VisualElement>
         <!-- EXPORT SECTION -->
         <ui:Label text="Export" class="property-group-header" style="margin-top: 14px;" />
         <ui:VisualElement name="export-panel" class="button-row">

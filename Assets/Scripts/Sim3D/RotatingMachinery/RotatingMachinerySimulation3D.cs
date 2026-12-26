@@ -31,11 +31,11 @@ namespace AeroFlow.Sim3D.RotatingMachinery
         public RotatoryApplicationType applicationType = RotatoryApplicationType.Windmill;
         public RotatoryRotationDirection rotationDirection = RotatoryRotationDirection.CounterClockwise;
         public RotatoryMotionMode motionMode = RotatoryMotionMode.ConstantSpeed;
-        public float inletVelocity = 20f;
+        public float inletVelocity = 12f;
         public float fluidDensity = 1.225f;
         public float dynamicViscosity = 1.81e-5f;
         public float turbulenceIntensity = 2.0f;
-        public float angularVelocityRPM = 1500f;
+        public float angularVelocityRPM = 180f;
         public Vector3 rotationAxis = Vector3.up;
         public float rotatingZoneRadius = 1.0f;
         public float rotatingZoneHalfHeight = 0.5f;
@@ -223,6 +223,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
         {
             SimulatedFrameSeconds = 0f;
             if (!isInitialized) return;
+            ApplyVisualizationState();
             if (!isPaused && Time.frameCount > 10)
                 RunSimulationFrame(Time.deltaTime);
         }
@@ -324,6 +325,8 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             }
         }
 
+        Vector3 shaftPivot;
+
         void RunSimulationStep()
         {
             if (!isInitialized) return;
@@ -373,7 +376,10 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             machineryShader.SetVector("rotationAxis", rotAxis);
             // Moving walls already impose omega cross r in the laboratory frame.
             machineryShader.SetFloat("angularVelocity", MovingParts > 0 ? 0f : angularVelocityRadS);
-            machineryShader.SetVector("rotatingZoneCenter", boundsCenter + rotAxis * settings.rotatingZoneAxisOffset);
+            var shaft = CurrentPartRegistry;
+            shaftPivot = shaft != null && MovingParts > 0 ? shaft.ShaftCenter :
+                boundsCenter + rotAxis * settings.rotatingZoneAxisOffset;
+            machineryShader.SetVector("rotatingZoneCenter", shaftPivot);
             machineryShader.SetFloat("rotatingZoneRadius", Mathf.Max(settings.rotatingZoneRadius, 0.01f));
             machineryShader.SetFloat("rotatingZoneHalfHeight", Mathf.Max(settings.rotatingZoneHalfHeight, 0.01f));
 
@@ -388,7 +394,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
                     if (motion == null || motion.motionType != PartMotionType.ConstantRotation) continue;
                     motion.axis = rotAxis;
                     motion.useWorldAxis = true;
-                    motion.SetWorldPivot(domain.center + rotAxis * settings.rotatingZoneAxisOffset);
+                    motion.SetWorldPivot(shaftPivot);
                     motion.intensity = signedRpm;
                 }
             }
@@ -427,7 +433,6 @@ namespace AeroFlow.Sim3D.RotatingMachinery
                 nextDiagnosticsTime = Time.time + 0.35f;
             }
 
-            ApplyVisualizationState();
         }
 
         public Vector3 ResolveFlowDirection()
@@ -865,6 +870,13 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             return WindTunnelSimulation3D.VisualizationStreamlines;
         }
 
+        public bool InSampledFluid(Vector3 point)
+        {
+            if (displayMask == null || !TryGetCellCoordinates(point, out int x, out int y, out int z)) return false;
+            int i = x + gridSizeX * (y + gridSizeY * z);
+            return i < displayMask.Length && displayMask[i] == 0;
+        }
+        int[] displayMask;
         int[] sampledMask;
         bool[] sampledRotor;
         Vector3 sampledAxis, sampledPivot;
@@ -918,7 +930,7 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             }
             System.Array.Copy(obstacleMaskCache, sampledMask, count);
             sampledAxis = settings.rotationAxis.sqrMagnitude > 1e-6f ? settings.rotationAxis.normalized : Vector3.up;
-            sampledPivot = lastBoundsCenter + sampledAxis * settings.rotatingZoneAxisOffset;
+            sampledPivot = shaftPivot;
             sampledOmega = SignedRpm * Mathf.PI / 30f;
             bool rotating = MovingParts > 0;
             for (int i = 0; i < count; i++)
@@ -938,6 +950,9 @@ namespace AeroFlow.Sim3D.RotatingMachinery
             int fluidCount = 0;
             float sumSwirl = 0f;
             int swirlCount = 0;
+            if (displayMask == null || displayMask.Length != sampledMask.Length)
+                displayMask = new int[sampledMask.Length];
+            System.Array.Copy(sampledMask, displayMask, sampledMask.Length);
             Vector3 rotAxis = sampledAxis;
             Vector3 zoneCenter = sampledPivot;
 

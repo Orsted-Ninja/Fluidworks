@@ -32,6 +32,7 @@ int particleCount;
 
 float deltaTime;
 int preservePressure;
+float pressureRescale;
 float viscosity;
 float velocityDamping;
 float inletVelocity;
@@ -194,7 +195,7 @@ void ApplyForces(uint3 id : SV_DispatchThreadID)
     if (IsOpening(idx))
     {
         float3 openNormal = openingNormals[OpeningMask[idx] - 1].xyz;
-        float speed = inletVelocity;
+        float speed = openingNormals[OpeningMask[idx] - 1].w;
 
         // Add turbulence
         float nA = HashNoise(float3(c) + timeValue) - 0.5;
@@ -265,7 +266,7 @@ void AdvectVelocity(uint3 id : SV_DispatchThreadID)
         if (type == 1) // Inlet
         {
             // Maintain inward flow
-            advected = -openNormal * inletVelocity;
+            advected = -openNormal * openingNormals[OpeningMask[idx] - 1].w;
         }
         else if (type == 2) // Outlet
         {
@@ -412,7 +413,8 @@ void ComputeDivergence(uint3 id : SV_DispatchThreadID)
                 (vyp.y - vym.y) / (2.0 * max(cellSize.y, 1e-3)) +
                 (vzp.z - vzm.z) / (2.0 * max(cellSize.z, 1e-3));
     GridDivergence[idx] = div;
-    if (preservePressure == 0) GridPressure[idx] = 0;
+    if (preservePressure == 0)
+        GridPressure[idx] = pressureRescale > 0 ? GridPressure[idx] * pressureRescale : 0;
 }
 
 // Zero normal pressure gradient on solid faces. Only the assigned outlet
@@ -467,7 +469,7 @@ void ProjectVelocity(uint3 id : SV_DispatchThreadID)
 
     if (GetOpeningType(idx) == 1)
     {
-        GridVelocity[idx] = -openingNormals[OpeningMask[idx] - 1].xyz * inletVelocity;
+        GridVelocity[idx] = -openingNormals[OpeningMask[idx] - 1].xyz * openingNormals[OpeningMask[idx] - 1].w;
         return;
     }
 

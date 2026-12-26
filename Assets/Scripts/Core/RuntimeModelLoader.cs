@@ -581,6 +581,15 @@ namespace AeroFlow.Core
                 if (autoConfigurePartMotion)
                 {
                     CurrentPartRegistry.AutoIdentifyParts();
+                    var machinery = FindAnyObjectByType<RotatingMachinerySimulation3D>();
+                    if (machinery != null && CurrentPartRegistry.DiscAxisLocal != Vector3.zero)
+                    {
+                        machinery.settings.rotationAxis = CurrentPartRegistry.DiscAxisLocal;
+                        machinery.AlignInletToShaft();
+                        AlignToSimulationContext();
+                        TryGetRenderableBounds(out bounds);
+                        EnsureRootCollider(bounds);
+                    }
                 }
                 CurrentPartRegistry.ApplySegmentationVisuals();
                 EnsurePartMotionAnimator();
@@ -928,8 +937,10 @@ namespace AeroFlow.Core
                     ? machinerySim.settings.rotationAxis.normalized
                     : Vector3.up;
 
-                currentModelInstance.transform.rotation = Quaternion.FromToRotation(Vector3.up, axis)
-                    * Quaternion.AngleAxis(90f, axis); // rotate propeller to horizontal default
+                var registry = currentModelInstance.GetComponent<PartRegistry>();
+                currentModelInstance.transform.rotation = registry != null && registry.DiscAxisLocal != Vector3.zero
+                    ? Quaternion.FromToRotation(registry.DiscAxisLocal, axis)
+                    : Quaternion.FromToRotation(Vector3.up, axis) * Quaternion.AngleAxis(90f, axis);
 
                 if (TryGetRenderableBounds(out bounds))
                 {

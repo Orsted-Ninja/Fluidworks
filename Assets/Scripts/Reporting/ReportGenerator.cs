@@ -86,6 +86,7 @@ namespace FluidWorks.Reporting
 
             // 3. Detect Simulation and Gather Data
             var windSim = FindAnyObjectByType<WindTunnelSimulation3D>();
+            if (windSim != null && !windSim.isActiveAndEnabled) windSim = null;
             var pipeSim = FindAnyObjectByType<PipeFlowSimulation3D>();
             var rotSim = FindAnyObjectByType<RotatingMachinerySimulation3D>();
             var damSim = FindAnyObjectByType<Simulation3D>();
@@ -129,13 +130,14 @@ namespace FluidWorks.Reporting
             {
                 data["{VISCOSITY}"] = windSim.settings.dynamicViscosity.ToString("F6");
                 data["{DENSITY}"] = windSim.settings.airDensity.ToString("F2");
-                data["{TIMESTEP}"] = windSim.settings.timeScale.ToString("F4");
+                data["{TIMESTEP}"] = "Variable";
                 data["{ITERATION_COUNT}"] = windSim.settings.iterationsPerFrame.ToString();
-                data["{GRID_SIZE}"] = windSim.flowAxis.ToString();
+
 
                 var solver = FindAnyObjectByType<NavierStokesGridSolver>();
                 if (solver != null && solver.TryGetDiagnostics(out NavierStokesGridSolver.NavierDiagnostics diag))
                 {
+                    data["{GRID_SIZE}"] = $"{solver.gridSizeX} x {solver.gridSizeY} x {solver.gridSizeZ}";
                     data["{MEAN_VELOCITY}"] = diag.meanVelocity.ToString("F2");
                     data["{MAX_VELOCITY}"] = diag.maxVelocity.ToString("F2");
                     data["{PRESSURE_DROP}"] = diag.pressureDrop.ToString("F2");
@@ -150,9 +152,9 @@ namespace FluidWorks.Reporting
             {
                 data["{VISCOSITY}"] = pipeSim.settings.dynamicViscosity.ToString("F6");
                 data["{DENSITY}"] = pipeSim.settings.fluidDensity.ToString("F2");
-                data["{TIMESTEP}"] = pipeSim.settings.timeScale.ToString("F4");
+                data["{TIMESTEP}"] = "Variable";
                 data["{ITERATION_COUNT}"] = pipeSim.settings.iterationsPerFrame.ToString();
-                data["{GRID_SIZE}"] = pipeSim.flowAxis.ToString();
+                data["{GRID_SIZE}"] = $"{pipeSim.gridSizeX} x {pipeSim.gridSizeY} x {pipeSim.gridSizeZ}";
 
                 if (pipeSim.TryGetDiagnostics(out PipeFlowDiagnostics diag))
                 {
@@ -170,9 +172,9 @@ namespace FluidWorks.Reporting
             {
                 data["{VISCOSITY}"] = rotSim.settings.dynamicViscosity.ToString("F6");
                 data["{DENSITY}"] = rotSim.settings.fluidDensity.ToString("F2");
-                data["{TIMESTEP}"] = rotSim.settings.timeScale.ToString("F4");
+                data["{TIMESTEP}"] = "Variable";
                 data["{ITERATION_COUNT}"] = rotSim.settings.iterationsPerFrame.ToString();
-                data["{GRID_SIZE}"] = rotSim.flowAxis.ToString();
+                data["{GRID_SIZE}"] = $"{rotSim.gridSizeX} x {rotSim.gridSizeY} x {rotSim.gridSizeZ}";
 
                 if (rotSim.TryGetDiagnostics(out RotatingMachineryDiagnostics diag))
                 {
@@ -180,7 +182,7 @@ namespace FluidWorks.Reporting
                     data["{MAX_VELOCITY}"] = diag.maxVelocity.ToString("F2");
                     data["{PRESSURE_DROP}"] = diag.pressureDrop.ToString("F2");
                     data["{WALL_SHEAR}"] = diag.wallShear.ToString("F4");
-                    data["{VORTICITY}"] = (diag.torque).ToString("F2") + " Nm (Torque)";
+                    data["{VORTICITY}"] = "N/A";
                     data["{DIVERGENCE_ERROR}"] = diag.divergenceL1.ToString("F6");
                     data["{AUTO_CONCLUSION}"] = GenerateConclusion("Rotating Machinery", diag.divergenceL1, diag.pressureDrop, diag.maxVelocity);
                     diagFound = true;
@@ -225,6 +227,19 @@ namespace FluidWorks.Reporting
             data["{PRESSURE_IMAGE}"] = data["{SURFACE_PRESSURE_IMAGE}"];
             
             // 4. Process
+            if (windSim == null)
+            {
+                // Plane views belong to the wind tunnel. Do not relabel
+                // duplicate captures as independent measurements.
+                int start = html.IndexOf("<!-- Visualization Results: Horizontal", StringComparison.Ordinal);
+                int end = html.IndexOf(pipeSim == null && rotSim == null ? "<!-- Conclusion -->" :
+                    "<!-- Visualization Results: Surface Pressure", StringComparison.Ordinal);
+                if (start >= 0 && end > start)
+                    html = html.Remove(start, end - start).Replace("Page 9<", "Page 7<").Replace("Page 10<", "Page 8<")
+                        .Replace("Page 11<", pipeSim == null && rotSim == null ? "Page 7<" : "Page 9<");
+                if (pipeSim == null && rotSim == null)
+                    html = html.Replace("FLOW STREAMLINES", "FREE SURFACE").Replace("Primary streamline visualization", "Current view");
+            }
             html = TemplateParser.ReplacePlaceholders(html, data);
 
             // 5. Save HTML
@@ -282,11 +297,14 @@ namespace FluidWorks.Reporting
 
             if (string.Equals(m.simulationMode, "PipeFlow", StringComparison.OrdinalIgnoreCase))
             {
-                AppendHtmlRow(sb, "Friction Factor", $"{m.pipeFrictionFactor:F4}");
-                AppendHtmlRow(sb, "Head Loss", $"{m.pipeHeadLoss:F3} m");
-                AppendHtmlRow(sb, "Flow Rate", $"{m.pipeFlowRate:F4} m3/s");
-                AppendHtmlRow(sb, "Pipe Reynolds", $"{m.pipeReynolds:E2}");
-                AppendHtmlRow(sb, "Pressure drop / port spacing", $"{m.pipePressureGradient:F2} Pa/m");
+                if (!m.navierValid) return "<tr><td>Pipe flow</td><td>Waiting for a valid sample</td></tr>";
+                AppendHtmlRow(sb, "Inlet flow", $"{m.pipeFlowRate:G5} m3/s");
+                AppendHtmlRow(sb, "Outlet flow, including tagged leaks", $"{m.pipeOutletFlowRate:G5} m3/s");
+                AppendHtmlRow(sb, "Tagged leaks", $"{m.pipeLeakRate:G5} m3/s");
+                AppendHtmlRow(sb, "Static head difference", $"{m.pipeHeadLoss:G4} m");
+                AppendHtmlRow(sb, "Maximum inlet Re", $"{m.pipeReynolds:G4}");
+                foreach (var line in (m.pipePortSummary ?? "").Split('\n'))
+                    AppendHtmlRow(sb, "Port readings", line);
                 AppendHtmlRow(sb, "Mean Velocity", $"{m.navierMeanVelocity:F3} m/s");
                 AppendHtmlRow(sb, "Max Velocity", $"{m.navierMaxVelocity:F3} m/s");
                 AppendHtmlRow(sb, "Pressure Drop", $"{m.navierPressureDrop:F3} Pa");

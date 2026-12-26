@@ -1565,6 +1565,24 @@ namespace AeroFlow.UI
                 };
             }
 
+            bool pipeResults = _guidePipe != null && _guidePipe.isActiveAndEnabled;
+            bool rotorResults = _guideRotor != null && _guideRotor.isActiveAndEnabled;
+            SetLabel(root.Q<Label>("results-primary"), pipeResults ? "Flow balance" :
+                rotorResults ? "Shaft and flow" : "Study results");
+            SetLabel(root.Q<Label>("results-secondary"), pipeResults ? "Port readings" :
+                rotorResults ? "Operating point" : "Forces and moments");
+            var aeroAnalysis = root.Q("aero-analysis");
+            if (aeroAnalysis != null) aeroAnalysis.style.display =
+                _guideWind != null && _guideWind.isActiveAndEnabled ? DisplayStyle.Flex : DisplayStyle.None;
+            var readings = root.Q<Label>("reference-area-value");
+            if (readings != null)
+            {
+                foreach (var child in readings.parent.Children())
+                    if (child != readings) child.style.display = pipeResults ? DisplayStyle.None : DisplayStyle.Flex;
+                readings.style.whiteSpace = WhiteSpace.Normal;
+                readings.style.height = StyleKeyword.Auto;
+            }
+            if ((pipeResults || rotorResults) && sim != null) sim.SetLiveResultsComputationEnabled(true);
             RefreshResultsComputationUi(root, sim);
 
             var exportCsvBtn = root.Q<Button>("export-results-button");
@@ -1610,8 +1628,8 @@ namespace AeroFlow.UI
             if (computeStatusLabel != null)
             {
                 computeStatusLabel.text = enabled
-                    ? "Results computation is active while this tab stays open."
-                    : "Results computation is paused. Visualization playback continues without live metrics.";
+                    ? "Live results are being recorded."
+                    : "Recording paused. The solver and viewport can continue running.";
             }
         }
 
@@ -2042,12 +2060,12 @@ namespace AeroFlow.UI
 
             if (isPipeFlow)
             {
-                SetLabel(_dragLabel, $"Smooth pipe f (estimate): {m.pipeFrictionFactor:F4}");
-                SetLabel(_liftLabel, $"Pressure head difference (m): {m.pipeHeadLoss:F3}");
-                SetLabel(_sideForceLabel, $"Flow Rate (m3/s): {m.pipeFlowRate:F4}");
-                SetLabel(_reynoldsLabel, $"Pipe Reynolds (Re): {m.pipeReynolds:E2}");
-                SetLabel(_pressureLabel, $"Port drop / spacing (Pa/m): {m.pipePressureGradient:F2}");
-                SetLabel(_referenceAreaLabel, "-");
+                SetLabel(_dragLabel, m.navierValid ? $"Inlet flow (L/s)  {m.pipeFlowRate * 1000f:G5}" : "Inlet flow pending");
+                SetLabel(_liftLabel, m.navierValid ? $"Outlet flow (L/s)  {m.pipeOutletFlowRate * 1000f:G5}" : "Outlet flow pending");
+                SetLabel(_sideForceLabel, m.navierValid ? $"Tagged leaks (L/s)  {m.pipeLeakRate * 1000f:G5}" : "-");
+                SetLabel(_reynoldsLabel, m.navierValid ? $"Max inlet Re  {m.pipeReynolds:G4}" : "-");
+                SetLabel(_pressureLabel, m.navierValid ? $"Static pressure head difference (m)  {m.pipeHeadLoss:G4}" : "-");
+                SetLabel(_referenceAreaLabel, m.pipePortSummary ?? "-");
                 SetLabel(_dragForceLabel, "-");
                 SetLabel(_verticalForceLabel, "-");
                 SetLabel(_downforceLabel, "-");
@@ -2068,7 +2086,7 @@ namespace AeroFlow.UI
                 SetLabel(_navierMean, $"Mean Velocity (m/s): {m.navierMeanVelocity:F3}");
                 SetLabel(_navierMax, $"Max Velocity (m/s): {m.navierMaxVelocity:F3}");
                 SetLabel(_navierDeltaP, $"Pressure Drop dP (Pa): {m.navierPressureDrop:F3}");
-                SetLabel(_navierTau, $"Wall Shear tau_w (Pa): {m.navierWallShear:F5}");
+                SetLabel(_navierTau, $"Viscous shear estimate (Pa)  {m.navierWallShear:G4}");
                 SetLabel(_navierDiv, $"Divergence L1: {m.navierDivergenceL1:E2}");
             }
             else if (isMachinery)

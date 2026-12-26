@@ -70,6 +70,8 @@ namespace AeroFlow.Managers
         public bool navierDiagnosticsValid;
 
         // Pipe flow metrics
+        string pipePortSummary;
+        float pipeLeakRate;
         public float pipeFrictionFactor;
         public float pipeHeadLoss;
         public float pipeFlowRate;
@@ -267,7 +269,7 @@ namespace AeroFlow.Managers
             }
 
             EnsureFluidCouplingBindings();
-            if (allowResultsComputation)
+            if (allowResultsComputation || currentMode == SimulationMode.PipeFlow)
             {
                 RecalculateMetrics(wind, dam, cachedPipe, cachedMachinery);
             }
@@ -281,7 +283,7 @@ namespace AeroFlow.Managers
             if (currentMode == SimulationMode.DamBreak && laymanLiquidViz != null)
                 laymanLiquidViz.modeEnabled = laymanLiquidVisualizationMode;
 
-            if (allowResultsComputation)
+            if (allowResultsComputation || currentMode == SimulationMode.PipeFlow)
             {
                 lastMetrics = new SimulationMetrics
                 {
@@ -323,6 +325,8 @@ namespace AeroFlow.Managers
                     assessment           = assessment,
                     flowRegime           = flowRegime,
                     qualityTips          = qualityTips,
+                    pipePortSummary = pipePortSummary,
+                    pipeLeakRate = pipeLeakRate,
                     pipeFrictionFactor   = pipeFrictionFactor,
                     pipeHeadLoss         = pipeHeadLoss,
                     pipeFlowRate         = pipeFlowRate,
@@ -364,7 +368,7 @@ namespace AeroFlow.Managers
                     lastMetrics.modelEfficiencyScore    = geoResult.efficiencyScore;
                 }
 
-                bool shouldPublishMetrics = Time.unscaledTime >= nextMetricsPublishTime;
+                bool shouldPublishMetrics = allowResultsComputation && Time.unscaledTime >= nextMetricsPublishTime;
                 if (shouldPublishMetrics)
                 {
                     nextMetricsPublishTime = Time.unscaledTime + MetricsPublishInterval;
@@ -407,7 +411,7 @@ namespace AeroFlow.Managers
             if (pipe == null) return;
             fluidDensity  = Mathf.Max(1e-4f, pipe.settings.fluidDensity);
             viscosity     = Mathf.Max(1e-6f, pipe.settings.dynamicViscosity);
-            airSpeed      = Mathf.Max(0f, pipe.settings.inletVelocity);
+            airSpeed      = pipe.PeakInletSpeed();
             turbulence    = pipe.settings.turbulenceIntensity;
             angleOfAttack = 0f;
         }
@@ -446,6 +450,8 @@ namespace AeroFlow.Managers
             PipeFlowSimulation3D pipe, RotatingMachinerySimulation3D machinery)
         {
             // Zero out mode-specific fields by default
+            pipePortSummary = null;
+            pipeLeakRate = 0f;
             pipeFrictionFactor = pipeHeadLoss = pipeFlowRate = pipeOutletFlowRate = pipePressureGradient = pipeReynoldsNumber = 0f;
             currentReynolds = 0f;
             machineryMomentValid = false;
@@ -521,9 +527,10 @@ namespace AeroFlow.Managers
                     navierWallShear    = pd.wallShear;
                     navierDivergenceL1 = pd.divergenceL1;
 
-                    // Derive friction factor from Colebrook approx: f ≈ 64/Re (laminar) or ~0.02 (turbulent)
-                    pipeFrictionFactor   = pd.pipeReynolds > 1f ? (pd.pipeReynolds < 2300f ? 64f / pd.pipeReynolds : 0.316f / Mathf.Pow(pd.pipeReynolds, 0.25f)) : 0f;
-                    // Head loss = ΔP / (ρ·g)
+                    pipePortSummary = pd.portSummary;
+                    pipeLeakRate = pd.leakFlowRate;
+                    // No network friction factor can be inferred from port spacing.
+                    // This is static pressure head, excluding kinetic and elevation head.
                     pipeHeadLoss         = pd.pressureDrop / Mathf.Max(fluidDensity * 9.81f, 0.01f);
                     pipeFlowRate         = pd.flowRate;
                     pipeOutletFlowRate   = pd.outletFlowRate;
@@ -650,7 +657,7 @@ namespace AeroFlow.Managers
             sb.AppendLine($"# Data Points: {rows.Count}");
             sb.AppendLine($"# Mode: {(rows.Count > 0 ? rows[0].simulationMode : "N/A")}");
             sb.AppendLine("#");
-            sb.AppendLine("time_s,mode,velocity_mps,dynamic_pressure_pa,cd,cl,cs,reynolds,reference_area_m2,drag_force_n,vertical_aero_force_n,downforce_n,cop_longitudinal_m,cop_lateral_m,cop_vertical_m,pitch_moment_nm,yaw_moment_nm,roll_moment_nm,front_axle_load_n,rear_axle_load_n,estimated_top_speed_mps,liquid_kinetic_energy_j,liquid_impact_pressure_pa,liquid_splash_height_m,liquid_containment,liquid_velocity_rms_mps,liquid_stability,flow_regime,assessment,quality_rating,quality_score,navier_valid,navier_mean_velocity_mps,navier_max_velocity_mps,navier_pressure_drop_pa,navier_wall_shear_pa,navier_divergence_l1,pipe_friction_factor,pipe_head_loss_m,pipe_flow_rate_m3s,pipe_outlet_flow_rate_m3s,pipe_pressure_gradient_pa_m,pipe_reynolds,machinery_pressure_torque_nm,machinery_pressure_power_w,machinery_efficiency,machinery_angular_velocity_rads,machinery_mean_swirl_mps,machinery_tip_speed_ratio,machinery_wake_deficit,machinery_energy_direction,machinery_application");
+            sb.AppendLine("time_s,mode,velocity_mps,dynamic_pressure_pa,cd,cl,cs,reynolds,reference_area_m2,drag_force_n,vertical_aero_force_n,downforce_n,cop_longitudinal_m,cop_lateral_m,cop_vertical_m,pitch_moment_nm,yaw_moment_nm,roll_moment_nm,front_axle_load_n,rear_axle_load_n,estimated_top_speed_mps,liquid_kinetic_energy_j,liquid_impact_pressure_pa,liquid_splash_height_m,liquid_containment,liquid_velocity_rms_mps,liquid_stability,flow_regime,assessment,quality_rating,quality_score,navier_valid,navier_mean_velocity_mps,navier_max_velocity_mps,navier_pressure_drop_pa,navier_wall_shear_pa,navier_divergence_l1,pipe_tagged_leak_m3s,pipe_static_head_difference_m,pipe_inlet_m3s,pipe_outlet_flow_rate_m3s,pipe_drop_per_port_spacing_pa_m,pipe_max_inlet_reynolds,machinery_pressure_torque_nm,machinery_pressure_power_w,machinery_efficiency,machinery_angular_velocity_rads,machinery_mean_swirl_mps,machinery_tip_speed_ratio,machinery_wake_deficit,machinery_energy_direction,machinery_application");
             for (int i = 0; i < rows.Count; i++)
             {
                 var m = rows[i];
@@ -691,11 +698,11 @@ namespace AeroFlow.Managers
                 sb.Append(m.navierPressureDrop.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
                 sb.Append(m.navierWallShear.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
                 sb.Append(m.navierDivergenceL1.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
-                sb.Append(m.pipeFrictionFactor.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
+                sb.Append(m.pipeLeakRate.ToString("G9", CultureInfo.InvariantCulture)).Append(',');
                 sb.Append(m.pipeHeadLoss.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
                 sb.Append(m.pipeFlowRate.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
                 sb.Append(m.pipeOutletFlowRate.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
-                sb.Append(m.pipePressureGradient.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
+                sb.Append(m.pipePressureGradient == 0f ? "" : m.pipePressureGradient.ToString("G9", CultureInfo.InvariantCulture)).Append(',');
                 sb.Append(m.pipeReynolds.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
                 sb.Append(m.machineryMomentValid ? m.machineryTorque.ToString("G9", CultureInfo.InvariantCulture) : "").Append(',');
                 sb.Append(m.machineryMomentValid ? m.machineryPower.ToString("G9", CultureInfo.InvariantCulture) : "").Append(',');

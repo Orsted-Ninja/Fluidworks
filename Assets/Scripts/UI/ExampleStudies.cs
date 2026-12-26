@@ -30,13 +30,17 @@ namespace AeroFlow.UI
             if (_examples == null || _studyReadout == null) return;
             root.Q<Button>("run-open-wheel").clicked += () => StartExample(false);
             root.Q<Button>("run-straight-pipe").clicked += () => StartExample(true);
+            root.Q<Button>("run-bend").clicked += () => StartExample(true, "Elbow90");
+            root.Q<Button>("run-tee").clicked += () => StartExample(true, "BranchTee");
             _studyAction.clicked += ChangeExampleCondition;
             _studyView.clicked += () => SetExampleView(!_sideView);
         }
 
-        void StartExample(bool pipe)
+        string _pipeCase;
+        void StartExample(bool pipe, string sample = "StraightPipe")
         {
             if (_startingStudy) return;
+            _pipeCase = sample;
             _startingStudy = true;
             _examples.SetEnabled(false);
             _homeGroupProjectActions.SetEnabled(false);
@@ -52,7 +56,7 @@ namespace AeroFlow.UI
             {
                 while (_isLoadingEnv) yield return null;
                 string path = Path.Combine(Application.streamingAssetsPath, "Studies",
-                    pipe ? "StraightPipe.glb" : "OpenWheel.glb");
+                    pipe ? _pipeCase + ".glb" : "OpenWheel.glb");
                 if (!File.Exists(path)) yield break;
                 _currentTemplateId = pipe ? WorkflowTemplateCatalog.InternalFlow : WorkflowTemplateCatalog.ExternalAero;
                 if (pipe) LoadPipeFlow();
@@ -92,16 +96,25 @@ namespace AeroFlow.UI
                     if (ports == null) ports = _guidePipe.gameObject.AddComponent<BoundaryConditionManager>();
                     _guidePipe.boundaryManager = ports;
                     ports.DetectOpenings();
-                    if (ports.OpeningCount != 2) yield break;
-                    int left = ports.Assignments[0].opening.centroid.x < ports.Assignments[1].opening.centroid.x ? 0 : 1;
-                    ports.SetBoundaryType(left, BoundaryType.Inlet);
-                    ports.SetBoundaryType(1 - left, BoundaryType.Outlet);
+                    if (ports.OpeningCount != (_pipeCase == "BranchTee" ? 3 : 2)) yield break;
+                    int left = 0;
+                    for (int i = 1; i < ports.OpeningCount; i++)
+                        if (ports.Assignments[i].opening.centroid.x < ports.Assignments[left].opening.centroid.x) left = i;
+                    for (int i = 0; i < ports.OpeningCount; i++)
+                        ports.SetBoundaryType(i, i == left ? BoundaryType.Inlet : BoundaryType.Outlet);
+                    if (_pipeCase != "StraightPipe")
+                    {
+                        _guidePipe.gridSizeX = 64;
+                        _guidePipe.gridSizeY = _pipeCase == "BranchTee" ? 40 : 64;
+                        _guidePipe.gridSizeZ = 16;
+                        _guidePipe.InitializeIfNeeded();
+                    }
                     _guidePipe.InvalidateBoundaryState();
                     _guidePipe.settings.inletVelocity = 2f;
                     _guidePipe.pressureIterations = 64;
                     _guidePipe.settings.turbulenceIntensity = 0f;
                     _guidePipe.SetVisualizationMode(PipeFlowSimulation3D.VisualizationStreamlines);
-                    ShowAndBindPropertiesView("pipeboundary");
+                    ShowAndBindPropertiesView(_pipeCase == "StraightPipe" ? "pipeboundary" : "pipeflow");
                 }
                 else
                 {
@@ -122,7 +135,7 @@ namespace AeroFlow.UI
                         renderer.SetPropertyBlock(tint);
                     }
                 }
-                _studyAction.text = pipe ? "Reverse flow" : "Run at 60 m/s";
+                _studyAction.text = pipe ? (_pipeCase == "BranchTee" ? "Combine flows" : "Reverse flow") : "Run at 60 m/s";
                 _nextStudyUpdate = 0f;
                 DismissHomePage();
                 HideLoadPrompt();
@@ -155,10 +168,15 @@ namespace AeroFlow.UI
             if (_guidePipe != null)
             {
                 var ports = _guidePipe.boundaryManager;
-                if (ports == null || ports.OpeningCount != 2 || !ports.HasValidFlowAssignments()) return;
-                bool firstInlet = ports.Assignments[0].type == BoundaryType.Inlet;
-                ports.SetBoundaryType(0, firstInlet ? BoundaryType.Outlet : BoundaryType.Inlet);
-                ports.SetBoundaryType(1, firstInlet ? BoundaryType.Inlet : BoundaryType.Outlet);
+                if (ports == null || !ports.HasValidFlowAssignments()) return;
+                for (int i = 0; i < ports.OpeningCount; i++)
+                {
+                    var a = ports.Assignments[i];
+                    if (a.type == BoundaryType.Unassigned) continue;
+                    ports.SetBoundaryType(i, a.type == BoundaryType.Inlet ? BoundaryType.Outlet : BoundaryType.Inlet);
+                }
+                if (ports.OpeningCount == 3)
+                    _studyAction.text = ports.GetInlets().Count == 2 ? "Divide flow" : "Combine flows";
                 _guidePipe.InvalidateBoundaryState();
             }
             else if (_guideWind != null)
@@ -199,8 +217,20 @@ namespace AeroFlow.UI
             {
                 if (!_guidePipe.HasValidBoundaryAssignments()) state = "SETUP";
                 else if (_guidePipe.PipeMaskFailed) state = "CHECK MESH";
-                _studyTitle.text = $"{(_exampleModel != null ? "STRAIGHT PIPE" : "PIPE FLOW")}   /   {state}     Inlet  {_guidePipe.settings.inletVelocity:F1} m/s";
+                string name = _exampleModel == null ? "PIPE FLOW" : _pipeCase == "BranchTee" ? "BRANCH TEE" :
+                    _pipeCase == "Elbow90" ? "ELBOW" : "STRAIGHT PIPE";
+                _studyTitle.text = $"{name}   /   {state}     Max inlet  {_guidePipe.PeakInletSpeed():G3} m/s";
                 _studyAction.SetEnabled(_guidePipe.HasValidBoundaryAssignments());
+                if (_exampleModel != null && _guidePipe.boundaryManager != null)
+                {
+                    int incoming = 0, outgoing = 0;
+                    foreach (var a in _guidePipe.boundaryManager.Assignments)
+                    {
+                        if (a.type == BoundaryType.Inlet) incoming++;
+                        if (a.type == BoundaryType.Outlet) outgoing++;
+                    }
+                    _studyAction.text = incoming > 1 ? "Divide flow" : outgoing > 1 ? "Combine flows" : "Reverse flow";
+                }
                 if (_guidePipe.TryGetDiagnostics(out var d))
                 {
                     float inlet = Mathf.Abs(d.flowRate);

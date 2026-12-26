@@ -350,7 +350,8 @@ namespace AeroFlow.UI
             {
                 var parts = new List<string>();
                 foreach (var part in registry.Parts) parts.Add($"{parts.Count + 1}. {part.partId}");
-                var select = new DropdownField("Component", parts, 0) { name = "rotor-parts" };
+                int moving = registry.GetParts().FindIndex(p => p.motionSettings.motionType == PartMotionType.ConstantRotation);
+                var select = new DropdownField(parts, Mathf.Max(0, moving)) { name = "rotor-parts", tooltip = "Select the component to assign to this shaft" };
                 var rotate = new Toggle("Rotate with shaft");
                 void Refresh() => rotate.SetValueWithoutNotify(registry.Parts[select.index].motionSettings.motionType == PartMotionType.ConstantRotation);
                 select.RegisterValueChangedCallback(_ => Refresh());

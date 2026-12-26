@@ -32,3 +32,22 @@ The Windows player runs on the existing GPU. [Sample studies](Docs/SampleStudies
 * The 750 mm straight pipe reported 0.2% peak imbalance over eight samples before reversal. Reversal initially triggered the unsettled warning. The imbalance fell to 0.3–0.4%, then measured 0.6–0.7% after resizing to 600 mm. This is a single sample geometry.
 * Switching through Home from that pipe loaded the open-wheel car and its vehicle settings. At 30 m/s on a 56 × 28 × 28 grid, all 35 probes returned data 0.5 m downstream. CSV snapshot 278 averaged 12.705% axial deficit against 12.7% displayed.
 * Repeated the 360 kW test above. Domain mean speed changed from 110.4 to 101.0 m/s when efficiency fell from 90% to 70%. These runs establish input response and export consistency. Grid refinement and physical validation remain outstanding.
+
+## Windmill and network follow-up
+
+1. Identify elevated rotor discs independently of horizontal plinths. Use the hub as a shared pivot and isolate moving wall cells from stationary geometry. Check Windmill.glb in Play.
+2. Exercise curved and branched fluid volumes through the real importer. Assign individual inlet speeds, allow multiple outlets at common gauge pressure and expose signed port readings. Mark a known escape path explicitly and compare it with a sealed branch. Never interpret numerical imbalance as a physical leak.
+3. Review results, pressure units, flow conservation, stale measurements and diagram direction. Test a bend, a dividing tee and combining flow. Record actual limitations and build path below.
+
+### NetworkCheck verification checkpoint
+
+The local Windows build is in F:/CFD/FluidWorksBuilds/NetworkCheck. The grid, project, pipe mask and mounted rotor checks passed. See Docs/SampleStudies.md for operating steps. Dev/check_ports.py checks exported snapshots independently of the user interface.
+
+* Windmill.glb has four generically named parts. Thinness selected the base before this change. An elevated rotor disc on a horizontal shaft now selects node_id95 and uses its hub for wall motion, rotation and torque. In the final player only part 4 moved, with −1.923 turns in 0.6410 simulated seconds at 180 rpm. The shaft speed is imposed. The tower and both base layers stayed fixed. Traces use sampled fluid cells and no synthetic fallback swirl.
+* The original projection lost 48.7% through the elbow and about 60% when combining flow. Carrying the pressure solution across steps with dt rescaling and reducing the travel limit brought the elbow to 93.5710 L/s in and 93.5929 out in the NetworkB player. Separate feeds at 1 and 2 m/s gave 0.241 m³/s input. Tagging and closing an outlet changed the flow paths. The first tee grid still had unequal counts of 116, 116 and 120 cells across equal rims.
+* Final NetworkCheck aligns shared transverse port coordinates with grid faces. All three tee rims had 120 cells. TeeSplit.csv measured 160.8494 L/s supplied and 160.8807 discharged. TeeMerge.csv measured 321.6988 supplied and 321.6669 discharged. TeeLeak.csv measured 80.3990 L/s tagged plus 80.4014 L/s at the ordinary outlet with a symmetric stem feed. These snapshots and Elbow90.csv are next to the executable. Flow estimates use fitted circular area and mean normal velocity. The leaked amount is included once. No outlet renormalization is used.
+* The final Results panel showed the correct pipe headings, tagged rate and port measurements. Report generation now excludes disabled wind controllers and requests separate pressure and friction captures. The final PDF and HTML renderings have not been manually checked.
+
+### Next verification work
+
+The tee remains flagged Unsettled. Example peak mean absolute divergence scaled by D/U was about 0.013 for dividing flow and 0.037 for the symmetric stem feed, above the 0.01 screen. Good global balance does not qualify the pressure, local velocity or loss coefficients. Prioritize a consistent face-flux projection and a grid and time-step study on the elbow and tee. Compare with analytical laminar pipe flow and measured fitting losses. Check the report renderings, custom multi-port imports, and small openings on multiple grids. The current leak tag represents a modeled ambient outlet. Inferring an unknown leak requires independent data. Further wind, rotor and free-surface validation is still outstanding.

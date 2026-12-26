@@ -47,13 +47,33 @@ namespace FluidWorks.Reporting
                 mainScreen.SetHudHidden(true);
             }
 
-            if (windSim == null)
+            if (windSim == null || !windSim.isActiveAndEnabled)
             {
-                yield return CaptureCurrentView(shots.streamlinesPath);
-                File.Copy(shots.streamlinesPath, shots.verticalStreamlinesPath, true);
-                File.Copy(shots.streamlinesPath, shots.horizontalStreamlinesPath, true);
-                File.Copy(shots.streamlinesPath, shots.surfacePressurePath, true);
-                File.Copy(shots.streamlinesPath, shots.surfaceFrictionPath, true);
+                var pipe = FindAnyObjectByType<AeroFlow.Sim3D.PipeFlow.PipeFlowSimulation3D>();
+                var rotor = FindAnyObjectByType<AeroFlow.Sim3D.RotatingMachinery.RotatingMachinerySimulation3D>();
+                if (pipe != null || rotor != null)
+                {
+                    string before = pipe != null ? pipe.settings.visualizationMode : rotor.settings.visualizationMode;
+                    void Show(string mode)
+                    {
+                        if (pipe != null) pipe.SetVisualizationMode(mode);
+                        else if (rotor != null) rotor.settings.visualizationMode = mode;
+                    }
+                    IEnumerator Capture(string mode, string path)
+                    {
+                        Show(mode);
+                        yield return new WaitForSecondsRealtime(0.45f);
+                        yield return CaptureCurrentView(path);
+                    }
+                    try
+                    {
+                        yield return Capture(WindTunnelSimulation3D.VisualizationStreamlines, shots.streamlinesPath);
+                        yield return Capture(WindTunnelSimulation3D.VisualizationSurfacePressure, shots.surfacePressurePath);
+                        yield return Capture(WindTunnelSimulation3D.VisualizationSurfaceFriction, shots.surfaceFrictionPath);
+                    }
+                    finally { Show(before); }
+                }
+                else yield return CaptureCurrentView(shots.streamlinesPath);
                 if (mainScreen != null)
                 {
                     mainScreen.SetHudHidden(restoreHudState);

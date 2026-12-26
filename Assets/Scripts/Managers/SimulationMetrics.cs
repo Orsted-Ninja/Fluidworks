@@ -43,6 +43,8 @@ namespace AeroFlow.Managers
         public string qualityTips;
 
         // Pipe flow metrics
+        public string pipePortSummary;
+        public float pipeLeakRate;
         public float pipeFrictionFactor;
         public float pipeHeadLoss;
         public float pipeFlowRate;

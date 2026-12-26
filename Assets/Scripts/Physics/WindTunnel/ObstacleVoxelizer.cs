@@ -578,6 +578,7 @@ public static class ObstacleVoxelizer
         float distance = Mathf.Abs(Vector3.Dot(point - a, normal));
         return distance * distance;
     }
+    static int[] movingMask;
     public static bool BuildVelocityField(
         AeroFlow.Core.PartRegistry registry,
         Bounds domainBounds,
@@ -604,61 +605,15 @@ public static class ObstacleVoxelizer
             if (part.motionSettings == null || part.motionSettings.motionType == AeroFlow.Core.PartMotionType.Static)
                 continue;
 
-            // For each cell, if it's marked as solid in the mask, check if it's within this part's bounds.
-            // This is a simpler heuristic than re-rasterizing everything.
-            // A more accurate way would be to check the Mesh of the part.
-            
-            // Collect all renderers for this part
-            MeshFilterCache.Clear();
-            part.partTransform.GetComponentsInChildren(true, MeshFilterCache);
-
-            foreach (var filter in MeshFilterCache)
+            // A stationary tower can overlap the rotor bounds. Restrict moving
+            // wall velocities to cells covered by the moving mesh itself.
+            if (movingMask == null || movingMask.Length != mask.Length) movingMask = new int[mask.Length];
+            if (!BuildMask(part.partTransform, domainBounds, sizeX, sizeY, sizeZ, movingMask, default, out _)) continue;
+            for (int i = 0; i < mask.Length; i++)
             {
-                if (filter == null || filter.sharedMesh == null) continue;
-                
-                // Get world bounds of this mesh to prune search
-                Bounds meshBounds = filter.sharedMesh.bounds;
-                meshBounds = TransformBounds(meshBounds, filter.transform.localToWorldMatrix);
-                
-                if (!meshBounds.Intersects(domainBounds)) continue;
-
-                Bounds clipped = meshBounds;
-                clipped.SetMinMax(Vector3.Max(meshBounds.min, domainBounds.min), Vector3.Min(meshBounds.max, domainBounds.max));
-
-                int minX = WorldToGrid(clipped.min.x, minDomain.x, domainBounds.size.x, sizeX);
-                int maxX = WorldToGrid(clipped.max.x, minDomain.x, domainBounds.size.x, sizeX);
-                int minY = WorldToGrid(clipped.min.y, minDomain.y, domainBounds.size.y, sizeY);
-                int maxY = WorldToGrid(clipped.max.y, minDomain.y, domainBounds.size.y, sizeY);
-                int minZ = WorldToGrid(clipped.min.z, minDomain.z, domainBounds.size.z, sizeZ);
-                int maxZ = WorldToGrid(clipped.max.z, minDomain.z, domainBounds.size.z, sizeZ);
-
-                for (int z = minZ; z <= maxZ; z++)
-                {
-                    float worldZ = CellCenter(z, minDomain.z, domainBounds.size.z, sizeZ);
-                    for (int y = minY; y <= maxY; y++)
-                    {
-                        float worldY = CellCenter(y, minDomain.y, domainBounds.size.y, sizeY);
-                        for (int x = minX; x <= maxX; x++)
-                        {
-                            int idx = Flatten(x, y, z, sizeX, sizeY);
-                            if (mask[idx] == 0) continue;
-
-                            Vector3 point = new Vector3(
-                                CellCenter(x, minDomain.x, domainBounds.size.x, sizeX),
-                                worldY,
-                                worldZ);
-
-                            // We assign velocity if the point is inside the mask.
-                            // To be perfect, we should check if 'point' is inside THIS specific part's mesh.
-                            // But since the mask is already built, and parts usually don't overlap much,
-                            // we'll use a simple bounds check + mask check.
-                            if (meshBounds.Contains(point))
-                            {
-                                velocityField[idx] = part.motionSettings.GetWorldVelocityAtPoint(point);
-                            }
-                        }
-                    }
-                }
+                if (mask[i] == 0 || movingMask[i] == 0) continue;
+                var cell = new Vector3(i % sizeX + 0.5f, i / sizeX % sizeY + 0.5f, i / (sizeX * sizeY) + 0.5f);
+                velocityField[i] = part.motionSettings.GetWorldVelocityAtPoint(minDomain + Vector3.Scale(cell, cellSize));
             }
         }
 

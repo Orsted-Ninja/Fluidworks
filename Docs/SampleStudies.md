@@ -32,7 +32,21 @@ The example uses an open tube with a 0.375 m inlet radius and a uniform 2 m/s in
 
 The inlet and outlet rates are signed surface estimates using each port's area and mean normal speed. Imbalance is the absolute difference in those rates divided by the absolute inlet rate. The display shows n/a for an effectively zero inlet. Watch it over time. A large persistent imbalance means that the field should not be used for pressure loss or sizing calculations. A small imbalance alone cannot establish accuracy.
 
-The eight-sample window screens the largest relative imbalance (2%), pressure span divided by inlet dynamic pressure (2%) and peak mean absolute divergence scaled by equivalent inlet diameter and speed (0.01). These are practical warning thresholds. A stable window does not certify convergence or pressure accuracy.
+The eight-sample window screens the largest relative imbalance (2%), pressure span divided by inlet dynamic pressure (2%) and peak mean absolute divergence scaled by largest inlet diameter and area-weighted inlet speed (0.01). These are practical warning thresholds. A stable window does not certify convergence or pressure accuracy.
+
+## Elbow and branch tee
+
+Select **90 deg bend** to follow water through a curved bore. Select **Branch tee** to split the flow into two outlets. **Combine flows** reverses the two outlets into feeds. The examples use fitted geometry. Calibrate the diameter before comparing with a real fitting.
+
+In **Boundary Conditions**, use **Find** to highlight a rim. Green means inlet, red means discharge to 0 Pa gauge and blue means closed. Use **X** to close a branch. Each inlet accepts a speed in m/s. Press Enter to commit it. Zero follows the common speed in **Simulation Controls**. The solver needs a connected bore with 2 to 16 detected circular ports including at least one inlet and one open discharge. A tee with overlapping uncut cylinder walls can block its own branch.
+
+### Investigating a known escape path
+
+For a repeatable comparison, assign the stem as the inlet, one arm as an outlet and the other as **Leak**. Inspect both discharge rates after the transient. Close the leak and repeat without changing inlet speed. The imposed inlet fixes the supplied volume, so inspect how much reaches the remaining outlet and how inlet pressure changes. Leak tags count once in total discharge. They represent known, resolved openings at the same gauge pressure as other outlets. This cannot infer hidden cracks, model a pressurized receiving vessel or predict a sub-grid orifice discharge. A balance error is a numerical warning.
+
+**Simulation Controls** shows speed, gauge pressure, flow and Reynolds number for each open port. A negative flow in the panel flags backflow relative to the assigned role. **Save port CSV** uses the outward normal for every port, so ordinary inlets have negative signed flux. Run `python Dev/check_ports.py path/to/Ports.csv` from the repository to check area times mean velocity, Reynolds number and the 2% balance screen. The check uses the geometric circular area, not the number of voxel faces. Compare the cell counts and repeat on a finer grid. An unsteady warning can persist even with a small global balance error.
+
+Static pressure drop is the difference between area-weighted inlet and outlet means. It excludes changes in speed and elevation from the head calculation. The shear estimate uses molecular viscosity and a near-wall gradient. Turbulent wall losses and separation need independent validation. The line renderer seeds both feeds and discharges so small branches remain visible. It reverses traces integrated upstream for playback. Line density does not measure flow fraction.
 
 ### Calibrating a round pipe
 
@@ -41,6 +55,8 @@ In **Model**, enter a known diameter in metres and press Enter. FluidWorks uses 
 ## Rotating machinery
 
 Select a preset first, then choose **Model** to identify which components rotate, the shaft axis and the rotating zone. Zone dimensions control the fluid region and are independent of mesh scale. The displayed zone edge speed equals `2 pi radius RPM / 60`. It equals blade tip speed only when the zone radius matches the blade tip radius. At constant RPM, changing radius or inlet speed changes the speed ratio. Entering a ratio explicitly sets a new RPM subject to shaft limits.
+
+For **Windmill.glb**, look for a green sail wheel and blue base. The mounted-disc detector looks for an elevated broad rotor on a horizontal shaft. Check the selected component on unfamiliar assemblies. A mesh that combines the tower and blades in one rigid part needs separation first. Current motion is prescribed by the shaft controller.
 
 In **Model**, enable **Rotate with shaft** on each blade assembly. Play advances the shaft using the same simulated time as the flow. The rate on screen can be much slower than the RPM setting. **Slow inspection** caps the frame advance at one degree. **Step shaft while paused** advances by up to one degree and also steps the fluid. Both respect the grid travel limit. Signed turns count rotation since reset, independent of wall time.
 

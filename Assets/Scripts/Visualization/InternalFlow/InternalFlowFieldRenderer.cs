@@ -21,10 +21,6 @@ namespace AeroFlow.Visualization
         [Range(0.03f, 0.30f)] public float updateInterval = 0.10f;
         [Range(0.002f, 0.08f)] public float lineWidth = 0.038f;
 
-        [Header("Machinery Wake")]
-        [Range(0f, 2f)] public float machineryWakeSwirl = 1.15f;
-        [Range(0f, 2f)] public float machineryWakeTightness = 0.85f;
-        [Range(0f, 2f)] public float machineryWakeSpread = 0.42f;
 
         [Header("Markers")]
         [Range(0.02f, 0.18f)] public float markerThickness = 0.035f;
@@ -39,8 +35,6 @@ namespace AeroFlow.Visualization
         private float nextUpdateTime;
         private uint rngState = 2166136261u;
         private string activeMode = string.Empty;
-        private GameObject cachedMachineryModel;
-        private Collider[] machineryColliders;
 
         private void Awake()
         {
@@ -205,7 +199,7 @@ namespace AeroFlow.Visualization
                 return;
             }
 
-            RefreshMachineryColliders();
+
 
             Bounds domain = simulation.GetDomainBounds();
             Bounds rotorBounds = GetLoadedModelBoundsOrFallback(domain);
@@ -230,18 +224,13 @@ namespace AeroFlow.Visualization
             if (simulation.TryGetDiagnostics(out var rotorMetrics) && rotorMetrics.valid)
                 speedScale = Mathf.Max(speedScale, rotorMetrics.maxVelocity);
             float flowExtent = Vector3.Dot(domain.size, Abs(flowDir));
-            float rotorThickness = Mathf.Max(ProjectSizeAlong(rotorBounds, flowDir), 0.02f);
-            Vector3 wakeCenter = rotorBounds.center + flowDir * simulation.settings.rotatingZoneAxisOffset;
-            Vector3 seedCenter = rotorBounds.center - flowDir * Mathf.Clamp(rotorThickness * 1.35f, flowExtent * 0.06f, flowExtent * 0.16f);
+            Vector3 seedCenter = domain.center - flowDir * (flowExtent * 0.44f);
             float rotorRadius = Mathf.Max(
                 ProjectSizeAlong(rotorBounds, side),
                 ProjectSizeAlong(rotorBounds, up)) * 0.5f;
             float wakeRadius = Mathf.Max(simulation.settings.rotatingZoneRadius, rotorRadius, 0.05f) * 1.05f;
             float halfWidth = Mathf.Max(Vector3.Dot(domain.extents, Abs(side)) * 0.48f, wakeRadius * 1.05f);
             float halfHeight = Mathf.Max(Vector3.Dot(domain.extents, Abs(up)) * 0.48f, wakeRadius * 1.05f);
-            float signedRpm = simulation.settings.angularVelocityRPM * (simulation.settings.rotationDirection == RotatoryRotationDirection.Clockwise ? 1f : -1f);
-            float angularRadS = signedRpm * Mathf.PI / 30f;
-
             EnsurePool(lineCount);
             rngState = 2246822519u;
 
@@ -265,9 +254,7 @@ namespace AeroFlow.Visualization
                     sizeX,
                     sizeY,
                     sizeZ,
-                    flowDir,
-                    rotorBounds,
-                    wakeCenter);
+                    flowDir);
             }
             else
             {
@@ -291,82 +278,14 @@ namespace AeroFlow.Visualization
                         up,
                         inletSpeed,
                         speedScale,
-                        pos => SampleMachineryWakeVelocity(
-                            simulation,
-                            pos,
-                            wakeCenter,
-                            flowDir,
-                            flowDir,
-                            wakeRadius,
-                            angularRadS,
-                            hasSnapshot,
-                            velocities,
-                            origin,
-                            cellSize,
-                            sizeX,
-                            sizeY,
-                            sizeZ),
-                        pos => !IsInsideMachineryModel(pos) && domain.Contains(pos) && IsWithinMachineryWakeEnvelope(pos, rotorBounds, flowDir, wakeCenter, wakeRadius * 1.55f));
+                        pos => hasSnapshot && TrySampleGrid(pos, velocities, origin, cellSize, sizeX, sizeY, sizeZ, out var v)
+                            ? v : Vector3.zero,
+                        simulation.InSampledFluid);
                 }
             }
 
             SetLinesVisible(true);
             SetMarkersVisible(false);
-        }
-
-        private void RefreshMachineryColliders()
-        {
-            GameObject model = RuntimeModelLookup.GetLoadedModel();
-            if (model == cachedMachineryModel && machineryColliders != null)
-            {
-                return;
-            }
-
-            cachedMachineryModel = model;
-            machineryColliders = null;
-
-            if (model == null) return;
-
-            var colliders = new List<Collider>();
-            colliders.AddRange(model.GetComponentsInChildren<Collider>(true));
-            if (colliders.Count == 0)
-            {
-                var filters = model.GetComponentsInChildren<MeshFilter>(true);
-                foreach (var filter in filters)
-                {
-                    if (filter == null || filter.sharedMesh == null) continue;
-                    var existing = filter.GetComponent<Collider>();
-                    if (existing != null)
-                    {
-                        colliders.Add(existing);
-                        continue;
-                    }
-                    var meshCollider = filter.gameObject.AddComponent<MeshCollider>();
-                    meshCollider.sharedMesh = filter.sharedMesh;
-                    meshCollider.convex = false;
-                    meshCollider.isTrigger = true;
-                    colliders.Add(meshCollider);
-                }
-            }
-
-            if (colliders.Count == 0) return;
-            machineryColliders = colliders.ToArray();
-        }
-
-        private bool IsInsideMachineryModel(Vector3 position)
-        {
-            if (machineryColliders == null) return false;
-            for (int i = 0; i < machineryColliders.Length; i++)
-            {
-                Collider collider = machineryColliders[i];
-                if (collider == null || !collider.enabled) continue;
-                Vector3 closest = collider.ClosestPoint(position);
-                if ((closest - position).sqrMagnitude < 1e-6f)
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         private void DrawLine(
@@ -467,110 +386,6 @@ namespace AeroFlow.Visualization
             return flowDir * Mathf.Max(0.08f, axialSpeed);
         }
 
-        private Vector3 SampleMachineryVelocity(
-            RotatingMachinerySimulation3D simulation,
-            Vector3 position,
-            Vector3 flowDir,
-            Vector3 side,
-            Vector3 up,
-            bool hasSnapshot,
-            Vector3[] velocities,
-            Vector3 origin,
-            Vector3 cellSize,
-            int sizeX,
-            int sizeY,
-            int sizeZ)
-        {
-            if (hasSnapshot && TrySampleGrid(position, velocities, origin, cellSize, sizeX, sizeY, sizeZ, out Vector3 sampled)
-                && sampled.sqrMagnitude > 1e-6f)
-            {
-                return sampled;
-            }
-
-            Bounds domain = simulation.GetDomainBounds();
-            Vector3 rotAxis = simulation.settings.rotationAxis.sqrMagnitude > 1e-6f
-                ? simulation.settings.rotationAxis.normalized
-                : Vector3.up;
-            Vector3 rel = position - domain.center;
-            Vector3 radial = rel - rotAxis * Vector3.Dot(rel, rotAxis);
-            float radialDistance = radial.magnitude;
-            float zoneT = Mathf.Clamp01(1f - radialDistance / Mathf.Max(simulation.settings.rotatingZoneRadius, 0.05f));
-            Vector3 swirl = Vector3.zero;
-            if (radialDistance > 1e-4f)
-            {
-                Vector3 tangent = Vector3.Cross(rotAxis, radial).normalized;
-                float angularRadS = simulation.settings.angularVelocityRPM * Mathf.PI / 30f;
-                swirl = tangent * angularRadS * radialDistance * zoneT * 0.08f;
-            }
-
-            Vector3 axial = flowDir * Mathf.Max(0.12f, simulation.settings.inletVelocity);
-            return axial + swirl;
-        }
-
-        private Vector3 SampleMachineryWakeVelocity(
-            RotatingMachinerySimulation3D simulation,
-            Vector3 position,
-            Vector3 wakeCenter,
-            Vector3 flowDir,
-            Vector3 wakeAxis,
-            float wakeRadius,
-            float angularRadS,
-            bool hasSnapshot,
-            Vector3[] velocities,
-            Vector3 origin,
-            Vector3 cellSize,
-            int sizeX,
-            int sizeY,
-            int sizeZ)
-        {
-            // A resolved snapshot already contains rotor-induced swirl.
-            if (hasSnapshot)
-                return TrySampleGrid(position, velocities, origin, cellSize, sizeX, sizeY, sizeZ, out var resolved)
-                    ? resolved : Vector3.zero;
-            Vector3 baseVelocity = SampleMachineryVelocity(
-                simulation,
-                position,
-                flowDir,
-                Vector3.right,
-                Vector3.up,
-                hasSnapshot,
-                velocities,
-                origin,
-                cellSize,
-                sizeX,
-                sizeY,
-                sizeZ);
-
-            Vector3 rel = position - wakeCenter;
-            float downstream = Vector3.Dot(rel, flowDir);
-            Vector3 radialVec = rel - flowDir * downstream;
-            float radialDistance = radialVec.magnitude;
-            Vector3 radialDir = radialDistance > 1e-5f ? radialVec / radialDistance : Vector3.right;
-            Vector3 tangent = Vector3.Cross(wakeAxis, radialDir).normalized;
-            if (tangent.sqrMagnitude < 1e-6f)
-            {
-                tangent = Vector3.Cross(flowDir, radialDir).normalized;
-            }
-
-            float signedRotation = Mathf.Sign(angularRadS);
-            float tipBand = Mathf.Clamp01(1f - Mathf.Abs(radialDistance - wakeRadius * 0.82f) / Mathf.Max(wakeRadius * 0.33f, 1e-3f));
-            float coreBand = Mathf.Clamp01(1f - radialDistance / Mathf.Max(wakeRadius * 0.34f, 1e-3f));
-            float wakeStart = Mathf.InverseLerp(-wakeRadius * 0.35f, wakeRadius * 0.40f, downstream);
-            float downstreamFade = Mathf.Exp(-Mathf.Max(0f, downstream) / Mathf.Max(wakeRadius * (1.6f - 0.45f * machineryWakeTightness), 1e-3f));
-
-            float tipSwirl = Mathf.Abs(angularRadS) * wakeRadius * 0.12f * tipBand * wakeStart * downstreamFade * machineryWakeSwirl;
-            float coreSwirl = Mathf.Abs(angularRadS) * wakeRadius * 0.05f * coreBand * wakeStart * downstreamFade * machineryWakeSwirl;
-            Vector3 swirl = tangent * (tipSwirl + coreSwirl * 0.65f) * signedRotation;
-
-            float inducedAxial = simulation.settings.inletVelocity * (0.18f * tipBand + 0.10f * coreBand) * wakeStart * Mathf.Exp(-Mathf.Max(0f, downstream) / Mathf.Max(wakeRadius * 2.4f, 1e-3f));
-            Vector3 axial = flowDir * inducedAxial;
-
-            float radialPulse = Mathf.Sin(downstream * (2.2f + machineryWakeTightness * 1.8f) / Mathf.Max(wakeRadius, 1e-3f));
-            Vector3 radialSpread = radialDir * radialPulse * wakeRadius * 0.035f * tipBand * wakeStart * machineryWakeSpread;
-
-            return baseVelocity + swirl + axial + radialSpread;
-        }
-
         private static bool TryGetLoadedModelBounds(out Bounds bounds)
         {
             bounds = default;
@@ -603,20 +418,6 @@ namespace AeroFlow.Visualization
         private static Bounds GetLoadedModelBoundsOrFallback(Bounds fallback)
         {
             return TryGetLoadedModelBounds(out Bounds modelBounds) ? modelBounds : fallback;
-        }
-
-        private static bool IsWithinMachineryWakeEnvelope(Vector3 position, Bounds rotorBounds, Vector3 flowDir, Vector3 wakeCenter, float wakeRadius)
-        {
-            float upstreamAllowance = Mathf.Max(ProjectSizeAlong(rotorBounds, flowDir) * 0.45f, wakeRadius * 0.45f);
-            float downstreamAllowance = Mathf.Max(ProjectSizeAlong(rotorBounds, flowDir) * 7.5f, wakeRadius * 7.5f);
-            Vector3 rel = position - wakeCenter;
-            float downstream = Vector3.Dot(rel, flowDir);
-            if (downstream < -upstreamAllowance || downstream > downstreamAllowance)
-                return false;
-
-            Vector3 radialVec = rel - flowDir * downstream;
-            float radialLimit = Mathf.Lerp(wakeRadius * 1.15f, wakeRadius * 2.45f, Mathf.Clamp01(Mathf.Max(0f, downstream) / Mathf.Max(downstreamAllowance, 1e-3f)));
-            return radialVec.magnitude <= radialLimit;
         }
 
         private static float ProjectSizeAlong(Bounds bounds, Vector3 axis)
@@ -717,9 +518,7 @@ namespace AeroFlow.Visualization
             int sizeX,
             int sizeY,
             int sizeZ,
-            Vector3 flowDir,
-            Bounds rotorBounds,
-            Vector3 wakeCenter)
+            Vector3 flowDir)
         {
             EnsurePool(lineCount);
             rngState = 2654435761u;
@@ -742,23 +541,9 @@ namespace AeroFlow.Visualization
                     axisB,
                     inletSpeed,
                     speedScale,
-                    pos => SampleMachineryWakeVelocity(
-                        simulation,
-                        pos,
-                        wakeCenter,
-                        flowDir,
-                        flowDir,
-                        radius,
-                        simulation.settings.angularVelocityRPM * Mathf.PI / 30f,
-                        hasSnapshot,
-                        velocities,
-                        origin,
-                        cellSize,
-                        sizeX,
-                        sizeY,
-                        sizeZ),
-                    pos => !IsInsideMachineryModel(pos) && domain.Contains(pos) &&
-                           IsWithinMachineryWakeEnvelope(pos, rotorBounds, flowDir, wakeCenter, radius * 1.55f));
+                    pos => hasSnapshot && TrySampleGrid(pos, velocities, origin, cellSize, sizeX, sizeY, sizeZ, out var v)
+                        ? v : Vector3.zero,
+                    simulation.InSampledFluid);
             }
         }
 

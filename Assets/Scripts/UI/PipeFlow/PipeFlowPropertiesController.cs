@@ -17,6 +17,7 @@ namespace AeroFlow.UI
         private Button _settingsTabBtn;
         private Button _modelTabBtn;
 
+        private Label _ports;
         private Label _history, _resMeanVel;
         private Label _resMaxVel;
         private Label _resPressureDrop;
@@ -177,6 +178,29 @@ namespace AeroFlow.UI
 
         private void BindDiagnostics()
         {
+            _ports = _root.Q<Label>("pipe-ports");
+            var export = _root.Q<Button>("pipe-export");
+            if (export != null && export.userData == null)
+            {
+                export.userData = true;
+                export.clicked += () =>
+                {
+                    var status = _root.Q<Label>("pipe-file");
+                    if (_sim == null || !_sim.TryGetDiagnostics(out var d))
+                    {
+                        SetLabel(status, "Waiting for valid port readings.");
+                        return;
+                    }
+                    try
+                    {
+                        var path = System.IO.Path.Combine(Application.persistentDataPath, $"Ports-{System.DateTime.Now:yyyyMMdd-HHmmss-fff}.csv");
+                        System.IO.File.WriteAllText(path, d.portCsv);
+                        Debug.Log("[Ports] " + path);
+                        SetLabel(status, path);
+                    }
+                    catch (System.Exception error) { SetLabel(status, error.Message); }
+                };
+            }
             _history = _root.Q<Label>("pipe-history");
             _resMeanVel = _root.Q<Label>("pipe-res-mean-vel");
             _resMaxVel = _root.Q<Label>("pipe-res-max-vel");
@@ -337,6 +361,7 @@ namespace AeroFlow.UI
                 return;
             }
 
+            SetLabel(_ports, diag.portSummary + $"\nOut {diag.outletFlowRate * 1000f:G4} L/s   Leak {diag.leakFlowRate * 1000f:G4} L/s included");
             SetLabel(_history, diag.stability);
             SetLabel(_resMeanVel, $"{diag.meanVelocity:F2} m/s");
             SetLabel(_resMaxVel, $"{diag.maxVelocity:F2} m/s");
@@ -350,6 +375,7 @@ namespace AeroFlow.UI
 
         private void SetWaiting()
         {
+            SetLabel(_ports, _sim != null && _sim.PipeMaskFailed ? "No connected bore. Check rims and grid." : "Assign ports and run to measure flow.");
             SetLabel(_history, "Waiting for flow samples");
             SetLabel(_resMeanVel, "--");
             SetLabel(_resMaxVel, "--");

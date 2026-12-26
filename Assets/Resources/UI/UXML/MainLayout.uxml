@@ -117,6 +117,10 @@
                                 <ui:Label text="RUN A SAMPLE STUDY" class="home-group-title" />
                                 <ui:Button name="run-open-wheel" class="study-launch" text="Open-wheel car     /     Wind tunnel" tooltip="Load a simplified race car and run the wind tunnel at 30 m/s." />
                                 <ui:Button name="run-straight-pipe" class="study-launch" text="Straight pipe     /     Water flow" tooltip="Run a two-port pipe at 2 m/s. Compare inlet and outlet flow." />
+                                <ui:VisualElement style="flex-direction: row;">
+                                    <ui:Button name="run-bend" class="study-launch" text="90 deg bend" style="flex-grow: 1;" />
+                                    <ui:Button name="run-tee" class="study-launch" text="Branch tee" style="flex-grow: 1;" />
+                                </ui:VisualElement>
                                 <ui:Label name="study-loading" class="study-loading" style="display: none;" />
                             </ui:VisualElement>
 
