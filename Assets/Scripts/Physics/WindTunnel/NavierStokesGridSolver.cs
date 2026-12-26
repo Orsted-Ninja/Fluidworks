@@ -64,6 +64,7 @@ public class NavierStokesGridSolver : MonoBehaviour
     static readonly List<Renderer> obstacleRenderers = new List<Renderer>(128);
     int obstacleSphereCount;
     int obstacleMaskSolidCount;
+    bool initializeFreestream;
     int[] obstacleMaskData;
     GridDiagnosticsReadback readback = new GridDiagnosticsReadback();
     Vector3[] diagnosticsVelocityCache => readback.Velocity;
@@ -185,8 +186,8 @@ public class NavierStokesGridSolver : MonoBehaviour
             Mathf.Max(boundsSize.z / gridSizeZ, 1e-3f)
         );
         float minCell = Mathf.Min(cellSize.x, Mathf.Min(cellSize.y, cellSize.z));
-        float cappedDt = Mathf.Max(0.0012f, minCell / Mathf.Max(lastInletVelocity, 1f) * 1.2f);
-        float safeDt = Mathf.Clamp(Mathf.Min(deltaTime, cappedDt), 1e-4f, 0.05f);
+        float cappedDt = minCell / Mathf.Max(lastInletVelocity, 1f) * 0.9f;
+        float safeDt = Mathf.Clamp(Mathf.Min(deltaTime, cappedDt), 1e-8f, 0.05f);
         lastCellSize = cellSize;
 
         navierShader.SetInt("gridSizeX", gridSizeX);
@@ -210,7 +211,10 @@ public class NavierStokesGridSolver : MonoBehaviour
         navierShader.SetVector("obstacleCenter", obstacleCenter);
         navierShader.SetVector("obstacleSize", obstacleSize);
         UpdateObstacleProxyData(obstacleRoot, obstacleCenter, obstacleSize);
-        navierShader.SetInt("obstacleSphereCount", obstacleSphereCount);
+        navierShader.SetInt("hasMeshMask", obstacleMaskSolidCount > 0 ? 1 : 0);
+        navierShader.SetInt("initializeFreestream", initializeFreestream ? 1 : 0);
+        initializeFreestream = false;
+        navierShader.SetInt("obstacleSphereCount", obstacleMaskSolidCount > 0 ? 0 : obstacleSphereCount);
         navierShader.SetInt("useMovingGround", settings.vehicle != null && settings.vehicle.useMovingGround ? 1 : 0);
         navierShader.SetInt("useWheelRotationProxies", hasVehicleFrame && settings.vehicle != null && settings.vehicle.useWheelRotationProxies ? 1 : 0);
         navierShader.SetFloat("groundSpeedScale", settings.vehicle != null ? settings.vehicle.groundSpeedScale : 1f);
@@ -263,6 +267,14 @@ public class NavierStokesGridSolver : MonoBehaviour
         if (!readback.Pending && (!diagnostics.valid || Time.time >= nextDiagnosticsTime || OnSimulationCompleted != null))
         {
             snapshotViscosity = Mathf.Max(settings.dynamicViscosity, 1e-6f);
+            pendingWake = new WakeConditions
+            {
+                body = new Bounds(obstacleCenter, obstacleSize), direction = windDirection, up = tunnelUpAxis,
+                speed = lastInletVelocity, density = lastFluidDensity, dt = safeDt, yaw = settings.angleOfAttack,
+                viscosity = settings.dynamicViscosity, turbulence = settings.turbulenceIntensity,
+                ground = settings.vehicle != null && settings.vehicle.useMovingGround ? settings.vehicle.groundSpeedScale : 0f,
+                wheels = settings.vehicle != null && settings.vehicle.useWheelRotationProxies
+            };
             RequestDiagnostics(safeDt);
             nextDiagnosticsTime = Time.time + 0.35f;
         }
@@ -308,6 +320,7 @@ public class NavierStokesGridSolver : MonoBehaviour
         initialized = true;
 
         Vector3[] zeroVel = new Vector3[gridCount];
+        initializeFreestream = true;
         gridVelocity.SetData(zeroVel);
         gridVelocityTmp.SetData(zeroVel);
 
@@ -360,7 +373,7 @@ public class NavierStokesGridSolver : MonoBehaviour
         }
         if (obstacleMaskBuffer != null)
         {
-            ComputeHelper.SetBuffer(navierShader, obstacleMaskBuffer, "ObstacleMask", applyForcesKernel, advectVelocityKernel, vorticityKernel, projectKernel, advectParticlesKernel);
+            ComputeHelper.SetBuffer(navierShader, obstacleMaskBuffer, "ObstacleMask", divergenceKernel, jacobiKernel, applyForcesKernel, advectVelocityKernel, vorticityKernel, projectKernel, advectParticlesKernel);
         }
         if (obstacleVelocityBuffer != null)
         {
@@ -459,7 +472,7 @@ public class NavierStokesGridSolver : MonoBehaviour
         }
 
         Bounds domainBounds = new Bounds(lastBoundsCenter, lastBoundsSize);
-        Bounds fallbackBounds = new Bounds(obstacleCenter, obstacleSize);
+        Bounds fallbackBounds = new Bounds(obstacleCenter, obstacleRoot == null ? obstacleSize : Vector3.zero);
         bool builtMask = ObstacleVoxelizer.BuildMask(
             obstacleRoot,
             domainBounds,
@@ -495,6 +508,16 @@ public class NavierStokesGridSolver : MonoBehaviour
 
     float snapshotViscosity;
 
+    public struct WakeConditions
+    {
+        public Bounds body;
+        public Vector3 direction, up;
+        public float speed, density, dt, yaw, viscosity, turbulence, ground;
+        public bool wheels;
+    }
+    WakeConditions pendingWake;
+    public WakeConditions WakeSample { get; private set; }
+
     void RequestDiagnostics(float dt)
     {
         // Measure residual divergence after projection without clearing its pressure.
@@ -508,6 +531,7 @@ public class NavierStokesGridSolver : MonoBehaviour
     {
         if (GridSize != initializedSize) return;
         int gridCount = diagnosticsVelocityCache.Length;
+        WakeSample = pendingWake;
         diagnosticsSnapshotVersion++;
 
         float sumSpeed = 0f;
@@ -608,9 +632,9 @@ public class NavierStokesGridSolver : MonoBehaviour
         uv.y = Mathf.Clamp01(uv.y);
         uv.z = Mathf.Clamp01(uv.z);
 
-        float fx = Mathf.Clamp(uv.x * (gridSizeX - 1), 0f, gridSizeX - 1.001f);
-        float fy = Mathf.Clamp(uv.y * (gridSizeY - 1), 0f, gridSizeY - 1.001f);
-        float fz = Mathf.Clamp(uv.z * (gridSizeZ - 1), 0f, gridSizeZ - 1.001f);
+        float fx = Mathf.Clamp(uv.x * gridSizeX - 0.5f, 0f, gridSizeX - 1.001f);
+        float fy = Mathf.Clamp(uv.y * gridSizeY - 0.5f, 0f, gridSizeY - 1.001f);
+        float fz = Mathf.Clamp(uv.z * gridSizeZ - 0.5f, 0f, gridSizeZ - 1.001f);
         velocity = SampleVectorField(diagnosticsVelocityCache, fx, fy, fz);
         pressure = SampleScalarField(diagnosticsPressureCache, fx, fy, fz);
         return true;

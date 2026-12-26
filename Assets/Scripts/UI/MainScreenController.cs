@@ -2046,7 +2046,7 @@ namespace AeroFlow.UI
                 SetLabel(_liftLabel, $"Pressure head difference (m): {m.pipeHeadLoss:F3}");
                 SetLabel(_sideForceLabel, $"Flow Rate (m3/s): {m.pipeFlowRate:F4}");
                 SetLabel(_reynoldsLabel, $"Pipe Reynolds (Re): {m.pipeReynolds:E2}");
-                SetLabel(_pressureLabel, $"Pressure gradient estimate (Pa/m): {m.pipePressureGradient:F2}");
+                SetLabel(_pressureLabel, $"Port drop / spacing (Pa/m): {m.pipePressureGradient:F2}");
                 SetLabel(_referenceAreaLabel, "-");
                 SetLabel(_dragForceLabel, "-");
                 SetLabel(_verticalForceLabel, "-");
@@ -2073,8 +2073,8 @@ namespace AeroFlow.UI
             }
             else if (isMachinery)
             {
-                SetLabel(_dragLabel, $"Est. torque (Nm): {m.machineryTorque:F2}");
-                SetLabel(_liftLabel, $"Est. power (W): {m.machineryPower:F1}");
+                SetLabel(_dragLabel, !m.machineryMomentValid ? "Pressure torque: N/A" : $"Pressure torque (Nm): {m.machineryTorque:F2}");
+                SetLabel(_liftLabel, !m.machineryMomentValid ? "Pressure power: N/A" : $"Pressure power (W): {m.machineryPower:F1}");
                 SetLabel(_sideForceLabel, m.machineryEfficiencyValid ? $"Efficiency: {m.machineryEfficiency:P1}" : "Efficiency: N/A");
                 SetLabel(_reynoldsLabel, $"Machine Re: {m.reynolds:E2}");
                 SetLabel(_pressureLabel, $"Angular Velocity (rad/s): {m.machineryAngularVelocity:F2}");

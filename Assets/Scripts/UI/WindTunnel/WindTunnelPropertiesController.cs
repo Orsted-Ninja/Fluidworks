@@ -31,6 +31,7 @@ namespace AeroFlow.UI
             HideBoundaryControlsInTunnelTab();
 
             BindTabs();
+            WakeRake.Bind(_root, sim);
             BindProfiles(sim);
             BindVisualization(sim);
             BindSimulation(sim);
@@ -563,31 +564,51 @@ namespace AeroFlow.UI
 
             var road = _root.Q<Label>("road-speed");
             var apply = _root.Q<Button>("apply-road-speed");
+            var mode = _root.Q<DropdownField>("speed-control");
+            var link = _root.Q<Label>("speed-link");
             void UpdateRoadSpeed(bool setInlet)
             {
                 if (sim == null || road == null || apply == null) return;
+                if (mode != null)
+                    mode.SetValueWithoutNotify(sim.settings.fixedAirspeed ? "Fixed airspeed" : "Follow powertrain");
                 var manager = AeroFlow.Managers.SimulationManager.Instance;
                 if (manager == null || !manager.TryEstimateRoadSpeed(sim, out float speed, out float dragArea, out bool sampled))
                 {
                     road.text = "Load a vehicle to estimate road speed.";
+                    if (link != null) link.text = road.text;
                     apply.SetEnabled(false);
                     return;
                 }
-                bool allowed = speed >= 1f && speed <= 150f;
+                bool allowed = speed >= 0f && speed <= 150f;
                 apply.SetEnabled(allowed);
-                if (setInlet && allowed)
+                if (setInlet && !Mathf.Approximately(sim.settings.inletVelocity, Mathf.Min(speed, 150f)))
                 {
-                    sim.settings.inletVelocity = speed;
-                    _root.panel.visualTree.Q<Slider>("bc-inlet-velocity-slider")?.SetValueWithoutNotify(speed);
-                    _root.Q<Slider>("inlet-velocity-slider")?.SetValueWithoutNotify(speed);
+                    sim.settings.inletVelocity = Mathf.Min(speed, 150f);
+                    _root.panel.visualTree.Q<Slider>("bc-inlet-velocity-slider")?.SetValueWithoutNotify(sim.settings.inletVelocity);
+                    _root.Q<Slider>("inlet-velocity-slider")?.SetValueWithoutNotify(sim.settings.inletVelocity);
                     RefreshSolverOnly();
                 }
+                if (link != null)
+                    link.text = $"Tunnel {sim.settings.inletVelocity:F2} m/s\nRoad estimate {speed:F2} m/s\n" +
+                        (sim.settings.fixedAirspeed ? "Fixed inlet. Apply once below." :
+                        "Power, efficiency, mass and rolling resistance edits set the inlet.") +
+                        (allowed ? "" : " Inlet limit 150 m/s.");
                 string source = sampled ? "flow sample" : "rough geometry estimate";
                 road.text = $"{vehicle.enginePowerKw * vehicle.drivetrainEfficiency:F1} kW at wheels\nCdA {dragArea:F3} m\u00B2 ({source})\nRoad {speed:F2} m/s ({speed*3.6f:F1} km/h)\nTunnel {sim.settings.inletVelocity:F2} m/s"
-                    + (allowed ? "" : "\nOutside inlet range (1 to 150 m/s).");
+                    + (allowed ? "" : "\nRoad estimate exceeds 150 m/s inlet limit.");
             }
             if (road != null && apply != null)
             {
+                if (mode != null)
+                {
+                    mode.choices = new List<string> { "Follow powertrain", "Fixed airspeed" };
+                    mode.SetValueWithoutNotify(sim.settings.fixedAirspeed ? mode.choices[1] : mode.choices[0]);
+                    mode.RegisterValueChangedCallback(evt =>
+                    {
+                        sim.settings.fixedAirspeed = evt.newValue == "Fixed airspeed";
+                        UpdateRoadSpeed(!sim.settings.fixedAirspeed);
+                    });
+                }
                 apply.clicked += () => UpdateRoadSpeed(true);
                 road.schedule.Execute(() =>
                 {
@@ -595,7 +616,7 @@ namespace AeroFlow.UI
                 }).Every(300);
             }
 
-            SliderInputBinder.BindFloat(mass, vehicle.massKg, 0, value => { if (sim != null) vehicle.massKg = Mathf.Clamp(value, 250f, 6000f); });
+            SliderInputBinder.BindFloat(mass, vehicle.massKg, 0, value => { if (sim != null) { vehicle.massKg = Mathf.Clamp(value, 250f, 6000f); UpdateRoadSpeed(!sim.settings.fixedAirspeed); } });
             SliderInputBinder.BindFloat(wheelbase, vehicle.wheelbaseMeters, 2, value =>
             {
                 if (sim == null) return;
@@ -622,9 +643,9 @@ namespace AeroFlow.UI
             });
             SliderInputBinder.BindFloat(frontWeight, vehicle.frontWeightDistribution * 100f, 1, value => { if (sim != null) vehicle.frontWeightDistribution = Mathf.Clamp01(value * 0.01f); });
             SliderInputBinder.BindFloat(aeroBalance, vehicle.frontAeroBalance * 100f, 1, value => { if (sim != null) vehicle.frontAeroBalance = Mathf.Clamp01(value * 0.01f); });
-            SliderInputBinder.BindFloat(power, vehicle.enginePowerKw, 0, value => { if (sim != null) vehicle.enginePowerKw = Mathf.Clamp(value, 0f, 2000f); });
-            SliderInputBinder.BindFloat(efficiency, vehicle.drivetrainEfficiency * 100f, 1, value => { if (sim != null) vehicle.drivetrainEfficiency = Mathf.Clamp(value * 0.01f, 0.5f, 1f); });
-            SliderInputBinder.BindFloat(rollingResistance, vehicle.rollingResistanceCoeff, 3, value => { if (sim != null) vehicle.rollingResistanceCoeff = Mathf.Clamp(value, 0.001f, 0.08f); });
+            SliderInputBinder.BindFloat(power, vehicle.enginePowerKw, 0, value => { if (sim != null) { vehicle.enginePowerKw = Mathf.Clamp(value, 0f, 2000f); UpdateRoadSpeed(!sim.settings.fixedAirspeed); } });
+            SliderInputBinder.BindFloat(efficiency, vehicle.drivetrainEfficiency * 100f, 1, value => { if (sim != null) { vehicle.drivetrainEfficiency = Mathf.Clamp(value * 0.01f, 0.5f, 1f); UpdateRoadSpeed(!sim.settings.fixedAirspeed); } });
+            SliderInputBinder.BindFloat(rollingResistance, vehicle.rollingResistanceCoeff, 3, value => { if (sim != null) { vehicle.rollingResistanceCoeff = Mathf.Clamp(value, 0.001f, 0.08f); UpdateRoadSpeed(!sim.settings.fixedAirspeed); } });
 
             if (referenceArea != null)
             {
@@ -730,6 +751,7 @@ namespace AeroFlow.UI
             var loadModelBtn = _root.Q<Button>("load-model-button");
             var resetWindBtn = _root.Q<Button>("reset-wind-button");
 
+            WakeRake.ShowMeshCheck(loadModelBtn, loader);
             if (loader != null && loadModelBtn != null && loadModelBtn.userData == null)
             {
                 loadModelBtn.userData = true;

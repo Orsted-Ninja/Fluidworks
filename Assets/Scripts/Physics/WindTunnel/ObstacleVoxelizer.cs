@@ -49,25 +49,9 @@ public static class ObstacleVoxelizer
         }
         else if (wroteShell)
         {
-            // Count shell cells before flood fill
-            int shellCount = 0;
-            for (int i = 0; i < mask.Length; i++)
-                shellCount += mask[i] != 0 ? 1 : 0;
-
+            // Thin wings and open shells may enclose few cells. Retain the
+            // rasterized surface instead of replacing it with a solid box.
             FillInterior(mask, sizeX, sizeY, sizeZ);
-            Dilate(mask, sizeX, sizeY, sizeZ);
-
-            // Safety: if flood fill added almost nothing (leak), fall back to bounding box
-            int afterFill = 0;
-            for (int i = 0; i < mask.Length; i++)
-                afterFill += mask[i] != 0 ? 1 : 0;
-
-            if (afterFill < shellCount * 2 && fallbackBounds.size.sqrMagnitude > 1e-6f)
-            {
-                // Flood fill leaked — use bounding box as a solid block instead
-                System.Array.Clear(mask, 0, mask.Length);
-                MarkBoundsSolid(fallbackBounds, domainBounds, sizeX, sizeY, sizeZ, mask);
-            }
         }
 
         for (int i = 0; i < mask.Length; i++)

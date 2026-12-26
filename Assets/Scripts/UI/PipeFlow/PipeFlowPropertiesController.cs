@@ -17,7 +17,7 @@ namespace AeroFlow.UI
         private Button _settingsTabBtn;
         private Button _modelTabBtn;
 
-        private Label _resMeanVel;
+        private Label _history, _resMeanVel;
         private Label _resMaxVel;
         private Label _resPressureDrop;
         private Label _resFriction;
@@ -177,6 +177,7 @@ namespace AeroFlow.UI
 
         private void BindDiagnostics()
         {
+            _history = _root.Q<Label>("pipe-history");
             _resMeanVel = _root.Q<Label>("pipe-res-mean-vel");
             _resMaxVel = _root.Q<Label>("pipe-res-max-vel");
             _resPressureDrop = _root.Q<Label>("pipe-res-pressure-drop");
@@ -185,12 +186,13 @@ namespace AeroFlow.UI
             _resFlowRate = _root.Q<Label>("pipe-res-flow-rate");
             _resReynolds = _root.Q<Label>("pipe-res-reynolds");
 
-            _root.schedule.Execute(PollDiagnostics).Every(300);
+            _resMeanVel.schedule.Execute(PollDiagnostics).Every(300);
         }
 
         private void BindModelActions(RuntimeModelLoader loader)
         {
             var loadBtn = _root.Q<Button>("load-model-button");
+            WakeRake.ShowMeshCheck(loadBtn, loader);
             if (loader != null && loadBtn != null && loadBtn.userData == null)
             {
                 loadBtn.userData = true;
@@ -335,6 +337,7 @@ namespace AeroFlow.UI
                 return;
             }
 
+            SetLabel(_history, diag.stability);
             SetLabel(_resMeanVel, $"{diag.meanVelocity:F2} m/s");
             SetLabel(_resMaxVel, $"{diag.maxVelocity:F2} m/s");
             SetLabel(_resPressureDrop, $"{diag.pressureDrop:F2} Pa");
@@ -347,6 +350,7 @@ namespace AeroFlow.UI
 
         private void SetWaiting()
         {
+            SetLabel(_history, "Waiting for flow samples");
             SetLabel(_resMeanVel, "--");
             SetLabel(_resMaxVel, "--");
             SetLabel(_resPressureDrop, "--");

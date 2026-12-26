@@ -35,11 +35,8 @@ namespace AeroFlow.Core
             if (dt <= 0f) return;
 
             var rotor = Object.FindFirstObjectByType<RotatingMachinerySimulation3D>();
-            if (rotor != null && rotor.isActiveAndEnabled)
-            {
-                if (updateInFixedUpdate) return;
-                dt = rotor.SimulatedFrameSeconds;
-            }
+            // Rotor owns the pose advance, including single steps while paused.
+            if (rotor != null && rotor.isActiveAndEnabled) return;
             var parts = partRegistry.Parts;
             for (int i = 0; i < parts.Count; i++)
             {

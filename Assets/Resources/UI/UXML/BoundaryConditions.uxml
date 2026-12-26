@@ -2,7 +2,7 @@
     <ui:VisualElement name="boundary-conditions-view">
         <ui:VisualElement name="windtunnel-boundary-section">
             <ui:Label text="Boundary Conditions" class="property-group-header" />
-            <ui:Slider name="bc-inlet-velocity-slider" label="Inlet Velocity (m/s)" low-value="1" high-value="150" value="50" />
+            <ui:Slider name="bc-inlet-velocity-slider" label="Inlet Velocity (m/s)" low-value="0" high-value="150" value="50" />
             <ui:Slider name="bc-angle-of-attack-slider" label="Yaw / Crosswind (deg)" low-value="-45" high-value="45" value="0" />
             <ui:Slider name="bc-turbulence-slider" label="Inlet Disturbance (%)" low-value="0.0" high-value="20.0" value="1.0" />
             <ui:Toggle name="bc-custom-direction-toggle" label="Use Custom Inlet Direction" />

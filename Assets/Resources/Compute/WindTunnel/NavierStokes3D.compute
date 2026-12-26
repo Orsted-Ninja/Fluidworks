@@ -39,6 +39,8 @@ float3 cellSize;
 float3 obstacleCenter;
 float3 obstacleSize;
 int obstacleSphereCount;
+int hasMeshMask;
+int initializeFreestream;
 float timeValue;
 float3 tunnelUpDirection;
 int useMovingGround;
@@ -165,6 +167,7 @@ float ProjectHalfExtent(float3 halfExtents, float3 axis)
 
 float3 ComputeObstacleFlowField(float3 world, float3 dir, float3 baseVelocity)
 {
+    if (hasMeshMask != 0) return baseVelocity;
     float3 halfExtents = obstacleSize * 0.5;
     if (halfExtents.x <= EPS || halfExtents.y <= EPS || halfExtents.z <= EPS)
     {
@@ -351,6 +354,8 @@ bool InsideObstacle(float3 p)
         }
     }
 
+    // Preserve real gaps, wheel arches and underfloor passages in voxelized models.
+    if (hasMeshMask != 0) return false;
     // Prefer mesh-derived multi-sphere proxies when available.
     [loop]
     for (int i = 0; i < obstacleSphereCount; i++)
@@ -482,11 +487,12 @@ void ApplyForces(uint3 id : SV_DispatchThreadID)
     targetV = ApplyDomainBoundaryResponse(world, dir, targetV);
     targetV = ApplyWheelProxyResponse(world, dir, targetV);
 
+    if (initializeFreestream != 0 && hasMeshMask != 0) v = dir * inletVelocity;
     if (inletCoord <= 1.0)
     {
         v = targetV;
     }
-    else
+    else if (hasMeshMask == 0)
     {
         // Keep the interior energized and obstacle-aware so imported bodies
         // produce visible deflection and wake instead of a dead box flow.
@@ -500,7 +506,7 @@ void ApplyForces(uint3 id : SV_DispatchThreadID)
         v = ObstacleVelocity[idx];
     }
 
-    v *= (1.0 - velocityDamping);
+    if (hasMeshMask == 0) v *= (1.0 - velocityDamping);
     GridVelocity[idx] = v;
 }
 
@@ -584,6 +590,8 @@ void ComputeDivergence(uint3 id : SV_DispatchThreadID)
     int3 c = int3(id.xyz);
     int idx = Flatten(c.x, c.y, c.z);
 
+    if (ObstacleMask[idx] != 0) { GridDivergence[idx] = 0; if (preservePressure == 0) GridPressure[idx] = 0; return; }
+
     int3 cxp = ClampCell(c + int3(1, 0, 0));
     int3 cxm = ClampCell(c + int3(-1, 0, 0));
     int3 cyp = ClampCell(c + int3(0, 1, 0));
@@ -605,12 +613,21 @@ void ComputeDivergence(uint3 id : SV_DispatchThreadID)
     if (preservePressure == 0) GridPressure[idx] = 0;
 }
 
+// Mirror pressure across solid faces instead of solving through the body.
+float FluidPressure(int3 c, int center)
+{
+    int i = Flatten(c.x,c.y,c.z);
+    return GridPressure[ObstacleMask[i] != 0 ? center : i];
+}
+
 [numthreads(8, 8, 4)]
 void JacobiPressure(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= (uint)gridSizeX || id.y >= (uint)gridSizeY || id.z >= (uint)gridSizeZ) return;
     int3 c = int3(id.xyz);
     int idx = Flatten(c.x, c.y, c.z);
+
+    if (ObstacleMask[idx] != 0) { GridPressureTmp[idx] = 0; return; }
 
     int3 cxp = ClampCell(c + int3(1, 0, 0));
     int3 cxm = ClampCell(c + int3(-1, 0, 0));
@@ -622,9 +639,9 @@ void JacobiPressure(uint3 id : SV_DispatchThreadID)
     float3 spacing = max(cellSize, 1e-3);
     float3 weight = rcp(spacing * spacing);
     float ps =
-        weight.x * (GridPressure[Flatten(cxp.x, cxp.y, cxp.z)] + GridPressure[Flatten(cxm.x, cxm.y, cxm.z)]) +
-        weight.y * (GridPressure[Flatten(cyp.x, cyp.y, cyp.z)] + GridPressure[Flatten(cym.x, cym.y, cym.z)]) +
-        weight.z * (GridPressure[Flatten(czp.x, czp.y, czp.z)] + GridPressure[Flatten(czm.x, czm.y, czm.z)]);
+        weight.x * (FluidPressure(cxp, idx) + FluidPressure(cxm, idx)) +
+        weight.y * (FluidPressure(cyp, idx) + FluidPressure(cym, idx)) +
+        weight.z * (FluidPressure(czp, idx) + FluidPressure(czm, idx));
     GridPressureTmp[idx] = (ps - GridDivergence[idx]) / (2.0 * (weight.x + weight.y + weight.z));
 }
 
@@ -642,9 +659,9 @@ void ProjectVelocity(uint3 id : SV_DispatchThreadID)
     int3 czp = ClampCell(c + int3(0, 0, 1));
     int3 czm = ClampCell(c + int3(0, 0, -1));
 
-    float gradX = (GridPressure[Flatten(cxp.x, cxp.y, cxp.z)] - GridPressure[Flatten(cxm.x, cxm.y, cxm.z)]) / (2.0 * max(cellSize.x, 1e-3));
-    float gradY = (GridPressure[Flatten(cyp.x, cyp.y, cyp.z)] - GridPressure[Flatten(cym.x, cym.y, cym.z)]) / (2.0 * max(cellSize.y, 1e-3));
-    float gradZ = (GridPressure[Flatten(czp.x, czp.y, czp.z)] - GridPressure[Flatten(czm.x, czm.y, czm.z)]) / (2.0 * max(cellSize.z, 1e-3));
+    float gradX = (FluidPressure(cxp, idx) - FluidPressure(cxm, idx)) / (2.0 * max(cellSize.x, 1e-3));
+    float gradY = (FluidPressure(cyp, idx) - FluidPressure(cym, idx)) / (2.0 * max(cellSize.y, 1e-3));
+    float gradZ = (FluidPressure(czp, idx) - FluidPressure(czm, idx)) / (2.0 * max(cellSize.z, 1e-3));
 
     float3 v = GridVelocity[idx] - float3(gradX, gradY, gradZ);
     float3 world = CellCenterWorld(c);
@@ -652,7 +669,7 @@ void ProjectVelocity(uint3 id : SV_DispatchThreadID)
     {
         v = ObstacleVelocity[idx];
     }
-    else
+    else if (hasMeshMask == 0)
     {
         float3 dir = length(windDirection) > EPS ? normalize(windDirection) : float3(1, 0, 0);
         float3 targetV = ComputeObstacleFlowField(world, dir, dir * inletVelocity);
@@ -697,19 +714,20 @@ void AdvectVelocity(uint3 id : SV_DispatchThreadID)
         float3 turb = BuildTransverseBasis(dir, nA, nB) * (turbulenceIntensity * inletVelocity * 0.30);
         advected = ComputeObstacleFlowField(world, dir, dir * inletVelocity + turb);
     }
-    else if (outletCoord <= 1.0)
+    else if (outletCoord < 1.0)
     {
-        float3 downstream = dir * max(dot(advected, dir), inletVelocity * 0.40);
-        advected = lerp(advected, downstream, 0.55);
+        int3 along = primaryAxis == 0 ? int3(1,0,0) : (primaryAxis == 1 ? int3(0,1,0) : int3(0,0,1));
+        int3 inner = ClampCell(c + (positiveFlow ? -along : along));
+        advected = GridVelocity[Flatten(inner.x, inner.y, inner.z)];
     }
 
     if (InsideObstacle(world))
     {
-        GridVelocity[idx] = ObstacleVelocity[idx];
+        GridVelocityTmp[idx] = ObstacleVelocity[idx];
         return;
     }
     
-    if (useMovingGround > 0.5)
+    if (useMovingGround != 0 || useWheelRotationProxies != 0)
     {
         advected = ApplyDomainBoundaryResponse(world, dir, advected);
         advected = ApplyWheelProxyResponse(world, dir, advected);

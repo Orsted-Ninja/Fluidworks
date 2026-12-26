@@ -40,6 +40,8 @@ namespace AeroFlow.Sim3D.PipeFlow
         public float divergenceL1;
         public float flowRate;
         public float outletFlowRate;
+        public float portSpacing;
+        public string stability;
         public int fluidCellCount;
         public int openingCount;
         public float pipeReynolds;
@@ -73,6 +75,39 @@ namespace AeroFlow.Sim3D.PipeFlow
         bool isInitialized;
         float currentStepTime = 1f / 60f;
         PipeFlowDiagnostics diagnostics;
+        readonly FlowHistory history = new FlowHistory();
+
+        // One entry per completed GPU readback. Screening thresholds are dimensionless.
+        public sealed class FlowHistory
+        {
+            const int N = 8;
+            readonly float[] drop = new float[N], error = new float[N], residual = new float[N];
+            int samples;
+            public void Clear() => samples = 0;
+
+            public string Record(float inlet, float outlet, float pressure, float dynamicPressure, float divScale)
+            {
+                if (!(inlet > 1e-8f && dynamicPressure > 0f) || !float.IsFinite(inlet + outlet + pressure + dynamicPressure + divScale))
+                {
+                    Clear();
+                    return "No usable flow sample";
+                }
+                int slot = samples++ % N;
+                drop[slot] = pressure / dynamicPressure;
+                error[slot] = Mathf.Abs(inlet - outlet) / inlet;
+                residual[slot] = Mathf.Abs(divScale);
+                if (samples < N) return $"Collecting flow history {samples}/{N}";
+                float span = Mathf.Max(drop) - Mathf.Min(drop);
+                float imbalance = Mathf.Max(error), divergence = Mathf.Max(residual);
+                bool stable = imbalance <= 0.02f && span <= 0.02f && divergence <= 0.01f;
+                return (stable ? "Stable window" : "Unsettled") +
+                    $" ({N} samples)\nPeak imbalance {imbalance:P1}\nPressure span / q {span:G3}\nMean |div| D/U peak {divergence:G3}";
+            }
+        }
+        int historyInputs;
+        int InputsHash() => System.HashCode.Combine(settings.inletVelocity, settings.fluidDensity,
+            settings.dynamicViscosity, settings.turbulenceIntensity, settings.timeScale,
+            settings.iterationsPerFrame, pressureIterations, diffusionIterations);
         float nextDiagnosticsTime;
 
         private string lastVisualizationMode = "";
@@ -308,7 +343,7 @@ namespace AeroFlow.Sim3D.PipeFlow
             if (openingMaskBuffer != null)
             {
                 ComputeHelper.SetBuffer(pipeShader, openingMaskBuffer, "OpeningMask",
-                    applyForcesKernel, advectVelocityKernel, advectParticlesKernel, divergenceKernel, jacobiKernel, projectKernel);
+                    applyForcesKernel, advectVelocityKernel, advectParticlesKernel, divergenceKernel, jacobiKernel, projectKernel, diffuseKernel, vorticityKernel);
             }
             if (openingTypesBuffer != null)
             {
@@ -335,6 +370,12 @@ namespace AeroFlow.Sim3D.PipeFlow
         {
             if (!isInitialized) return;
 
+            int inputs = InputsHash();
+            if (inputs != historyInputs)
+            {
+                historyInputs = inputs;
+                InvalidateDiagnostics();
+            }
             if (boundaryManager != null) boundaryManager.SyncPortGeometry();
             Bounds domain = GetDomainBounds();
             Vector3 boundsCenter = domain.center;
@@ -688,9 +729,11 @@ namespace AeroFlow.Sim3D.PipeFlow
 
             // Integrate signed normal velocity at each circular port.
             float flowRate = 0f, outletFlowRate = 0f, inletPressure = 0f, outletPressure = 0f;
+            Vector3 inletCenter = default, outletCenter = default;
             float inletArea = 0f, outletArea = 0f;
             foreach (var port in detectedOpenings)
             {
+                if (port.cellCount <= 0) { history.Clear(); diagnostics.valid = false; return; }
                 float area = Mathf.PI * port.radius * port.radius;
                 float pressure = AveragePressureAtOpening(port);
                 float outward = 0f;
@@ -701,12 +744,14 @@ namespace AeroFlow.Sim3D.PipeFlow
                 if (openingTypes[port.id - 1] == 1)
                 {
                     inletPressure += pressure * area;
+                    inletCenter = port.position;
                     inletArea += area;
                     flowRate -= flux;
                 }
                 else if (openingTypes[port.id - 1] == 2)
                 {
                     outletPressure += pressure * area;
+                    outletCenter = port.position;
                     outletArea += area;
                     outletFlowRate += flux;
                 }
@@ -720,6 +765,8 @@ namespace AeroFlow.Sim3D.PipeFlow
             float pipeRe = settings.fluidDensity * Mathf.Abs(flowRate / inletArea) * hydraulicDiameter
                 / Mathf.Max(settings.dynamicViscosity, 1e-6f);
 
+            float bulk = Mathf.Abs(flowRate / inletArea);
+            float divergence = sumAbsDiv / Mathf.Max(fluidCellCount, 1);
             diagnostics = new PipeFlowDiagnostics
             {
                 valid = true,
@@ -730,6 +777,9 @@ namespace AeroFlow.Sim3D.PipeFlow
                 divergenceL1 = sumAbsDiv / Mathf.Max(fluidCellCount, 1),
                 flowRate = flowRate,
                 outletFlowRate = outletFlowRate,
+                portSpacing = detectedOpenings.Count == 2 ? Vector3.Distance(inletCenter, outletCenter) : 0f,
+                stability = history.Record(flowRate, outletFlowRate, pressureDrop, 0.5f * settings.fluidDensity * bulk * bulk,
+                    divergence * hydraulicDiameter / Mathf.Max(bulk, 1e-6f)),
                 fluidCellCount = fluidCellCount,
                 openingCount = cachedOpeningCount,
                 pipeReynolds = pipeRe
@@ -802,6 +852,7 @@ namespace AeroFlow.Sim3D.PipeFlow
 
         void InvalidateDiagnostics()
         {
+            history.Clear();
             readback.Cancel();
             readback = new GridDiagnosticsReadback();
             diagnostics.valid = false;

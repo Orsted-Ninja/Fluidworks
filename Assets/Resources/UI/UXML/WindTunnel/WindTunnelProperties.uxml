@@ -41,6 +41,12 @@
                 color: rgba(255,255,255,0.50);
             "/>
 
+            <ui:Foldout name="wake-panel" text="Wake rake   /   35 probes" value="false">
+                <ui:Slider name="wake-offset" label="Distance (m)" low-value="0.05" high-value="5" value="0.5" show-input-field="true"/>
+                <ui:Label name="wake-reading" style="white-space: normal;"/>
+                <ui:Button name="wake-export" text="Save wake CSV"/>
+                <ui:Label name="wake-file" style="white-space: normal;"/>
+            </ui:Foldout>
             <!-- VISUALIZATION SECTION -->
             <ui:Label text="VISUALIZATION" class="wt-section-header" />
 
@@ -305,6 +311,8 @@
 
             <!-- POWERTRAIN -->
             <ui:Label text="POWERTRAIN" class="wt-section-header" />
+            <ui:DropdownField name="speed-control" style="margin-bottom: 4px;"/>
+            <ui:Label name="speed-link" style="white-space: normal; margin-bottom: 5px;"/>
 
             <ui:Slider name="vehicle-engine-power-slider"
                        label="Engine Power (kW)"
@@ -323,7 +331,7 @@
 
             <ui:Label text="POWER-LIMITED ROAD SPEED" class="wt-section-header"/>
             <ui:Label name="road-speed" style="white-space: normal; margin-top: 4px; margin-bottom: 4px;"/>
-            <ui:Label text="Level road, still air, constant drag area. Ignores gearing and traction. Tunnel speed stays fixed until applied." style="white-space: normal;"/>
+            <ui:Label text="Level road, still air, constant drag area. Ignores gearing and traction. Each edit uses the latest available drag estimate." style="white-space: normal;"/>
             <ui:Button name="apply-road-speed" text="Set tunnel to estimated speed" style="height: 30px; margin-bottom: 8px;"/>
             <ui:Button name="reset-wind-button" text="Reset Simulation" style="
                 padding-top: 9px;

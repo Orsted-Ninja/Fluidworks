@@ -51,6 +51,7 @@ namespace AeroFlow.Managers
         public float pipeReynolds;
 
         // Rotating machinery metrics
+        public bool machineryMomentValid;
         public float machineryTorque;
         public float machineryPower;
         public bool machineryEfficiencyValid;

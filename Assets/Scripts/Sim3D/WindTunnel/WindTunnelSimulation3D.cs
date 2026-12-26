@@ -85,6 +85,7 @@ public class WindTunnelSettings
     public int streamlineDensity = WindTunnelSimulation3D.DefaultStreamlineDensity;
     public float timeScale = 1.0f;
     public int iterationsPerFrame = 3;
+    public bool fixedAirspeed;
     public WindTunnelVehicleProperties vehicle = new WindTunnelVehicleProperties();
 }
 

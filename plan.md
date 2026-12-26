@@ -1,0 +1,34 @@
+# FluidWorks engineering plan
+
+## What to borrow from F1 and CFD practice
+
+Formula 1 and the FIA used a downstream instrument rake to compare wake velocities and pressure with CFD in [a wind tunnel study](https://www.formula1.com/es-ES/latest/article/first-look-formula-1s-2021-car-in-the-wind-tunnel.6ye3S7Pb8NRX1K7PjTBxtS). A virtual rake fits this GPU budget because FluidWorks already reads the solved field back. Comparing against independent tunnel or track measurements remains a separate task.
+
+[NASA's drag equation](https://www1.grc.nasa.gov/beginners-guide-to-aeronautics/drag-equation/) makes reference area and dynamic pressure essential for a reproducible comparison. NASA distinguishes [iteration history](https://www.grc.nasa.gov/www/wind/valid/tutorial/iterconv.html) from [grid refinement](https://www.grc.nasa.gov/www/wind/valid/tutorial/spatconv.html). Record the actual grid and flow conditions. Never infer mesh independence from a steady display.
+
+## First implementation on this machine
+
+1. **Rotating machinery.** The animator already uses solver time. Fast rotation can look stationary between rendered frames. Show accumulated turns, actual simulated time and moving part count. Provide a slow inspection mode and an angular step while paused. Use the same signed rotation, pivot and time for the mesh and moving boundary. Limit time advance by shaft travel as well as inlet speed. Remove double forcing from synthetic swirl and moving walls.
+2. **Torque.** Replacing measured torque with pressure drop times volume flow divided by shaft speed loses sign and includes the entire domain. Instead integrate the pressure moment on exposed moving voxel faces at the sampled pose. Report signed pressure torque and power. Mark unresolved cases unavailable. This excludes viscous torque and mechanical losses. Leave efficiency unavailable.
+3. **External aerodynamics.** Add a virtual rake downstream with local velocity components, gauge pressure and signed axial speed deficit. Include position, grid, reference conditions and sample identity in CSV. Compare fixed-speed runs with one change at a time. Expose mesh warnings in Model and distinguish measured inputs from inferred CdA.
+4. **Internal flow.** Preserve inlet and outlet conditions throughout the step. Track signed port balance, post-projection divergence and pressure variation over distinct samples. Clear history on a new setup. Keep the raw outlet measurement independent of inlet flow. Test the straight pipe against area times speed at two diameters and check reversal.
+5. **Verification.** Add numerical tests for shaft kinematics, signed moments, wake deficit and stability checks. Run Unity grid and project checks, build on F, then manually exercise the player with the open-wheel, pipe and propeller models. Record observations and failures here.
+
+## Qualification work that needs more evidence
+
+Compare at least three systematically refined meshes and repeated smaller time steps with identical geometry and boundary conditions. Compare a low-Reynolds-number fully developed circular pipe against analytical pressure loss and profile. Compare aerodynamic forces and wake profiles to measurements at matching Reynolds number, yaw, ride height, wheel and road speeds. Compare rotor torque and thrust against a measured speed sweep. Quantify error and uncertainty before using results for design. A coarse Cartesian grid, approximate walls and missing turbulence validation limit this build.
+
+## Implementation and verification log
+
+The Windows player runs on the existing GPU. [Sample studies](Docs/SampleStudies.md) describes each control. The checks in [GridSolverChecks.cs](Assets/Editor/GridSolverChecks.cs) run before the Windows build.
+
+* **Powertrain**. Follow powertrain updates the inlet on edits. At 360 kW, changing efficiency from 90% to 70% changed wheel power from 324 to 252 kW and the inlet from 112.70 to 103.13 m/s. A further change to 83% in Fixed airspeed mode kept the inlet at 103.13 m/s. These are control-path checks with estimated drag. They do not predict an actual car's top speed.
+* **Wake**. Removed the prescribed wake and bounding-box blockage when a mesh mask exists. The first 30 m/s run sampled 28 of 35 positions. Seven positions fell outside the usable grid. The mean deficit calculated independently from the CSV was 13.696%, matching the display. The subsequent revision uses bin centers to avoid placing the bottom row directly on the ground.
+* **Rotor**. The imported propeller moved during Play. At 1,500 rpm, 0.0611 s of simulation gave 1.527 signed turns in magnitude. Single-step advanced about 0.003 turn. The initial pressure spike and the mesh's flagged normals make a single-frame torque unsuitable for comparison. The final revision aligns the default inlet with the shaft for axial studies.
+* **Pipe**. Reversal selected port 2 as inlet. Changing diameter from 0.75 to 0.60 m changed the prescribed flow from 0.884 to 0.565 m³/s at 2 m/s. A 4.5% imbalance on the resized pipe prompted a change to wall-normal flux and the one-sided outlet pressure derivative. No outlet value is normalized to force agreement.
+
+### Final Windows player retest
+
+* The 750 mm straight pipe reported 0.2% peak imbalance over eight samples before reversal. Reversal initially triggered the unsettled warning. The imbalance fell to 0.3–0.4%, then measured 0.6–0.7% after resizing to 600 mm. This is a single sample geometry.
+* Switching through Home from that pipe loaded the open-wheel car and its vehicle settings. At 30 m/s on a 56 × 28 × 28 grid, all 35 probes returned data 0.5 m downstream. CSV snapshot 278 averaged 12.705% axial deficit against 12.7% displayed.
+* Repeated the 360 kW test above. Domain mean speed changed from 110.4 to 101.0 m/s when efficiency fell from 90% to 70%. These runs establish input response and export consistency. Grid refinement and physical validation remain outstanding.

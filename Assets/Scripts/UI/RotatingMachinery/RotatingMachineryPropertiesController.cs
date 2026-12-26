@@ -188,6 +188,12 @@ namespace AeroFlow.UI
                 rotAxis.RegisterValueChangedCallback(evt =>
                 {
                     _sim.settings.rotationAxis = LabelToRotationAxis(evt.newValue);
+                    if (_sim.settings.applicationType != RotatoryApplicationType.RadialTurbine)
+                        _sim.AlignInletToShaft();
+                    _root.Q<DropdownField>("machinery-flow-axis-dropdown")?.SetValueWithoutNotify(
+                        WindTunnelSimulation3D.GetFlowAxisLabel(_sim.flowAxis));
+                    Object.FindFirstObjectByType<RuntimeModelLoader>()?.AlignToSimulationContext();
+                    _sim.ResetForModelChange();
                 });
             }
 
@@ -305,17 +311,39 @@ namespace AeroFlow.UI
             _resEnergyDirection = _root.Q<Label>("machinery-res-energy-direction");
             _resApplication = _root.Q<Label>("machinery-res-application");
 
-            _root.schedule.Execute(PollDiagnostics).Every(300);
+            _resMeanVel.schedule.Execute(PollDiagnostics).Every(300);
         }
 
         private void BindModelActions(RuntimeModelLoader loader)
         {
             var loadModelBtn = _root.Q<Button>("load-model-button");
+            WakeRake.ShowMeshCheck(loadModelBtn, loader);
             if (loader != null && loadModelBtn != null && loadModelBtn.userData == null)
             {
                 loadModelBtn.userData = true;
                 loadModelBtn.clicked += loader.OpenFilePicker;
             }
+
+            var slow = new Toggle("Slow inspection") { value = _sim.SlowInspection };
+            slow.RegisterValueChangedCallback(evt => _sim.SlowInspection = evt.newValue);
+            var step = new Button(() => _sim.StepShaft()) { text = "Step shaft while paused" };
+            var motionStatus = new Label();
+            _root.Q<DropdownField>("machinery-rotation-axis-dropdown").tooltip =
+                "Changing the shaft realigns the model and pauses the run. Axial presets align the inlet too.";
+            motionStatus.style.whiteSpace = WhiteSpace.Normal;
+            _modelTab.Insert(0, motionStatus);
+            _modelTab.Insert(1, slow);
+            _modelTab.Insert(2, step);
+            motionStatus.schedule.Execute(() =>
+            {
+                if (_sim == null || _modelTab.resolvedStyle.display == DisplayStyle.None) return;
+                int count = _sim.MovingParts;
+                step.SetEnabled(count > 0 && _sim.IsPaused);
+                motionStatus.text = $"{count} moving   |   {_sim.ElapsedSeconds:F4} s simulated\n{_sim.ShaftTurns:F3} signed turns since reset" +
+                    (_sim.settings.applicationType != RotatoryApplicationType.RadialTurbine &&
+                     Mathf.Abs(Vector3.Dot(_sim.ResolveFlowDirection(), _sim.settings.rotationAxis.normalized)) < 0.99f
+                        ? "\nCrossflow. Check flow axis." : "");
+            }).Every(200);
 
             var registry = loader != null ? loader.CurrentPartRegistry : null;
             if (_modelTab != null && registry != null && registry.Parts.Count > 0 && _modelTab.Q("rotor-parts") == null)
@@ -447,8 +475,8 @@ namespace AeroFlow.UI
                 return;
             }
 
-            SetLabel(_resTorque, $"Est. {diag.torque:F2} Nm");
-            SetLabel(_resPower, $"Est. {diag.power:F1} W");
+            SetLabel(_resTorque, diag.pressureMomentValid ? $"{diag.torque:G4} Nm" : "N/A");
+            SetLabel(_resPower, diag.pressureMomentValid ? $"{diag.power:G4} W" : "N/A");
             SetLabel(_resEfficiency, diag.efficiencyValid ? $"{diag.efficiency:P1}" : "N/A");
             SetLabel(_resSwirl, $"{diag.meanSwirl:F2} m/s");
             SetLabel(_resReynolds, $"{diag.machineReynolds:F0}");
@@ -480,6 +508,8 @@ namespace AeroFlow.UI
         private void ApplyPreset(RotatoryApplicationType preset)
         {
             _sim.ApplyPreset(preset);
+            _root.Q<DropdownField>("machinery-flow-axis-dropdown")?.SetValueWithoutNotify(
+                WindTunnelSimulation3D.GetFlowAxisLabel(_sim.flowAxis));
             var settings = _sim.settings;
             _root.Q<Slider>("machinery-inlet-velocity-slider")?.SetValueWithoutNotify(settings.inletVelocity);
             _root.Q<Slider>("machinery-zone-radius-slider")?.SetValueWithoutNotify(settings.rotatingZoneRadius);

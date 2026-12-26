@@ -286,7 +286,7 @@ namespace FluidWorks.Reporting
                 AppendHtmlRow(sb, "Head Loss", $"{m.pipeHeadLoss:F3} m");
                 AppendHtmlRow(sb, "Flow Rate", $"{m.pipeFlowRate:F4} m3/s");
                 AppendHtmlRow(sb, "Pipe Reynolds", $"{m.pipeReynolds:E2}");
-                AppendHtmlRow(sb, "Pressure Gradient", $"{m.pipePressureGradient:F2} Pa/m");
+                AppendHtmlRow(sb, "Pressure drop / port spacing", $"{m.pipePressureGradient:F2} Pa/m");
                 AppendHtmlRow(sb, "Mean Velocity", $"{m.navierMeanVelocity:F3} m/s");
                 AppendHtmlRow(sb, "Max Velocity", $"{m.navierMaxVelocity:F3} m/s");
                 AppendHtmlRow(sb, "Pressure Drop", $"{m.navierPressureDrop:F3} Pa");
@@ -297,8 +297,8 @@ namespace FluidWorks.Reporting
 
             if (string.Equals(m.simulationMode, "RotatingMachinery", StringComparison.OrdinalIgnoreCase))
             {
-                AppendHtmlRow(sb, "Estimated torque", $"{m.machineryTorque:F2} Nm");
-                AppendHtmlRow(sb, "Estimated power", $"{m.machineryPower:F1} W");
+                AppendHtmlRow(sb, "Pressure torque", !m.machineryMomentValid ? "N/A" : $"{m.machineryTorque:F2} Nm");
+                AppendHtmlRow(sb, "Pressure power", !m.machineryMomentValid ? "N/A" : $"{m.machineryPower:F1} W");
                 AppendHtmlRow(sb, "Efficiency", m.machineryEfficiencyValid ? $"{m.machineryEfficiency:P1}" : "N/A");
                 AppendHtmlRow(sb, "Machine Reynolds", $"{m.reynolds:E2}");
                 AppendHtmlRow(sb, "Angular Velocity", $"{m.machineryAngularVelocity:F2} rad/s");

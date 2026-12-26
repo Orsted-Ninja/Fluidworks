@@ -78,6 +78,7 @@ namespace AeroFlow.Managers
         public float pipeReynoldsNumber;
 
         // Rotating machinery metrics
+        public bool machineryMomentValid;
         public float machineryTorque;
         public float machineryPower;
         public bool machineryEfficiencyValid;
@@ -328,6 +329,7 @@ namespace AeroFlow.Managers
                     pipeOutletFlowRate   = pipeOutletFlowRate,
                     pipePressureGradient = pipePressureGradient,
                     pipeReynolds         = pipeReynoldsNumber,
+                    machineryMomentValid = machineryMomentValid,
                     machineryTorque      = machineryTorque,
                     machineryPower       = machineryPower,
                     machineryEfficiencyValid = machineryEfficiencyValid,
@@ -446,6 +448,7 @@ namespace AeroFlow.Managers
             // Zero out mode-specific fields by default
             pipeFrictionFactor = pipeHeadLoss = pipeFlowRate = pipeOutletFlowRate = pipePressureGradient = pipeReynoldsNumber = 0f;
             currentReynolds = 0f;
+            machineryMomentValid = false;
             machineryEfficiencyValid = false;
             machineryTorque = machineryPower = machineryEfficiency = machineryAngularVelocity = machineryMeanSwirl = machineryTipSpeedRatio = machineryWakeDeficit = 0f;
             machineryEnergyDirection = "-";
@@ -524,9 +527,8 @@ namespace AeroFlow.Managers
                     pipeHeadLoss         = pd.pressureDrop / Mathf.Max(fluidDensity * 9.81f, 0.01f);
                     pipeFlowRate         = pd.flowRate;
                     pipeOutletFlowRate   = pd.outletFlowRate;
-                    // Pressure gradient ≈ ΔP / domain length (rough estimate)
-                    float domainLength   = cachedPipe != null ? cachedPipe.GetDomainBounds().size.magnitude : 1f;
-                    pipePressureGradient = pd.pressureDrop / Mathf.Max(domainLength, 0.01f);
+                    // Straight-line port spacing only. No path length is inferred for branches.
+                    pipePressureGradient = pd.portSpacing > 0f ? pd.pressureDrop / pd.portSpacing : 0f;
                     pipeReynoldsNumber   = pd.pipeReynolds;
                     currentReynolds      = pd.pipeReynolds;
                 }
@@ -535,7 +537,7 @@ namespace AeroFlow.Managers
                 flowRegime = currentReynolds < 2300f ? "Laminar" : currentReynolds < 4000f ? "Transitional" : "Turbulent";
                 qualityScore = 0f;
                 qualityRating = "N/A";
-                assessment = navierDiagnosticsValid ? $"Inlet Re={currentReynolds:F0}" : "Waiting for solver";
+                assessment = navierDiagnosticsValid && pipe.TryGetDiagnostics(out var history) ? history.stability : "Waiting for solver";
                 qualityTips = "Compare inlet and outlet flows and refine the grid before interpreting pressure loss.";
             }
             else if (currentMode == SimulationMode.RotatingMachinery)
@@ -552,6 +554,7 @@ namespace AeroFlow.Managers
                     navierWallShear    = md.wallShear;
                     navierDivergenceL1 = md.divergenceL1;
 
+                    machineryMomentValid = md.pressureMomentValid;
                     machineryTorque          = md.torque;
                     machineryPower           = md.power;
                     machineryEfficiencyValid = md.efficiencyValid;
@@ -569,7 +572,7 @@ namespace AeroFlow.Managers
                 flowRegime = currentReynolds < 1e5f ? "Laminar Rotor" : currentReynolds < 1e6f ? "Transitional Rotor" : "Turbulent Rotor";
                 qualityScore = 0f;
                 qualityRating = "N/A";
-                assessment = navierDiagnosticsValid ? $"Estimated torque {machineryTorque:F2} Nm, power {machineryPower:F1} W" : "Waiting for solver";
+                assessment = machineryMomentValid ? $"Pressure torque {machineryTorque:G4} Nm, pressure power {machineryPower:G4} W" : "No resolved rotating surface load";
                 qualityTips = "Efficiency requires an independent shaft power measurement.";
             }
         }
@@ -647,7 +650,7 @@ namespace AeroFlow.Managers
             sb.AppendLine($"# Data Points: {rows.Count}");
             sb.AppendLine($"# Mode: {(rows.Count > 0 ? rows[0].simulationMode : "N/A")}");
             sb.AppendLine("#");
-            sb.AppendLine("time_s,mode,velocity_mps,dynamic_pressure_pa,cd,cl,cs,reynolds,reference_area_m2,drag_force_n,vertical_aero_force_n,downforce_n,cop_longitudinal_m,cop_lateral_m,cop_vertical_m,pitch_moment_nm,yaw_moment_nm,roll_moment_nm,front_axle_load_n,rear_axle_load_n,estimated_top_speed_mps,liquid_kinetic_energy_j,liquid_impact_pressure_pa,liquid_splash_height_m,liquid_containment,liquid_velocity_rms_mps,liquid_stability,flow_regime,assessment,quality_rating,quality_score,navier_valid,navier_mean_velocity_mps,navier_max_velocity_mps,navier_pressure_drop_pa,navier_wall_shear_pa,navier_divergence_l1,pipe_friction_factor,pipe_head_loss_m,pipe_flow_rate_m3s,pipe_outlet_flow_rate_m3s,pipe_pressure_gradient_pa_m,pipe_reynolds,machinery_torque_nm,machinery_power_w,machinery_efficiency,machinery_angular_velocity_rads,machinery_mean_swirl_mps,machinery_tip_speed_ratio,machinery_wake_deficit,machinery_energy_direction,machinery_application");
+            sb.AppendLine("time_s,mode,velocity_mps,dynamic_pressure_pa,cd,cl,cs,reynolds,reference_area_m2,drag_force_n,vertical_aero_force_n,downforce_n,cop_longitudinal_m,cop_lateral_m,cop_vertical_m,pitch_moment_nm,yaw_moment_nm,roll_moment_nm,front_axle_load_n,rear_axle_load_n,estimated_top_speed_mps,liquid_kinetic_energy_j,liquid_impact_pressure_pa,liquid_splash_height_m,liquid_containment,liquid_velocity_rms_mps,liquid_stability,flow_regime,assessment,quality_rating,quality_score,navier_valid,navier_mean_velocity_mps,navier_max_velocity_mps,navier_pressure_drop_pa,navier_wall_shear_pa,navier_divergence_l1,pipe_friction_factor,pipe_head_loss_m,pipe_flow_rate_m3s,pipe_outlet_flow_rate_m3s,pipe_pressure_gradient_pa_m,pipe_reynolds,machinery_pressure_torque_nm,machinery_pressure_power_w,machinery_efficiency,machinery_angular_velocity_rads,machinery_mean_swirl_mps,machinery_tip_speed_ratio,machinery_wake_deficit,machinery_energy_direction,machinery_application");
             for (int i = 0; i < rows.Count; i++)
             {
                 var m = rows[i];
@@ -694,8 +697,8 @@ namespace AeroFlow.Managers
                 sb.Append(m.pipeOutletFlowRate.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
                 sb.Append(m.pipePressureGradient.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
                 sb.Append(m.pipeReynolds.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
-                sb.Append(m.machineryTorque.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
-                sb.Append(m.machineryPower.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
+                sb.Append(m.machineryMomentValid ? m.machineryTorque.ToString("G9", CultureInfo.InvariantCulture) : "").Append(',');
+                sb.Append(m.machineryMomentValid ? m.machineryPower.ToString("G9", CultureInfo.InvariantCulture) : "").Append(',');
                 sb.Append(m.machineryEfficiencyValid ? m.machineryEfficiency.ToString("F6", CultureInfo.InvariantCulture) : "").Append(',');
                 sb.Append(m.machineryAngularVelocity.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
                 sb.Append(m.machineryMeanSwirl.ToString("F6", CultureInfo.InvariantCulture)).Append(',');
@@ -795,8 +798,8 @@ namespace AeroFlow.Managers
                 AppendRow(sb, "Energy Direction", m.machineryEnergyDirection ?? "-");
                 AppendRow(sb, "Tip-Speed Ratio", $"{m.machineryTipSpeedRatio:F2}");
                 AppendRow(sb, "Wake Deficit", $"{m.machineryWakeDeficit:P1}");
-                AppendRow(sb, "Torque", $"{m.machineryTorque:F2} Nm");
-                AppendRow(sb, "Power", $"{m.machineryPower:F1} W");
+                AppendRow(sb, "Pressure torque", !m.machineryMomentValid ? "N/A" : $"{m.machineryTorque:F2} Nm");
+                AppendRow(sb, "Pressure power", !m.machineryMomentValid ? "N/A" : $"{m.machineryPower:F1} W");
                 sb.AppendLine("</table>");
             }
 

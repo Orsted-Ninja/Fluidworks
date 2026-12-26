@@ -179,7 +179,7 @@ namespace AeroFlow.UI
 
             if (useCustomDir != null) useCustomDir.value = sim.settings.useCustomInletDirection;
             SliderInputBinder.BindFloat(density, sim.settings.airDensity, 3, v => sim.settings.airDensity = Mathf.Clamp(v, 0.5f, 1500f));
-            SliderInputBinder.BindFloat(inletVel, sim.settings.inletVelocity, 2, v => sim.settings.inletVelocity = v);
+            SliderInputBinder.BindFloat(inletVel, sim.settings.inletVelocity, 2, v => { sim.settings.fixedAirspeed = true; sim.settings.inletVelocity = v; });
             SliderInputBinder.BindFloat(angle, sim.settings.angleOfAttack, 2, v => sim.settings.angleOfAttack = v);
             SliderInputBinder.BindFloat(turbulence, sim.settings.turbulenceIntensity, 2, v => sim.settings.turbulenceIntensity = Mathf.Clamp(v, 0f, 100f));
             SliderInputBinder.BindFloat(dirX, sim.settings.inletDirection.x, 3, v => sim.settings.inletDirection.x = v);

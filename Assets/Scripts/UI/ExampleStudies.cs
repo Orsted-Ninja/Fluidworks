@@ -71,6 +71,7 @@ namespace AeroFlow.UI
                         enclosure.MarkDirty();
                     }
                     var settings = _guideWind.settings;
+                    settings.fixedAirspeed = false;
                     settings.inletVelocity = 30f;
                     settings.angleOfAttack = 0f;
                     settings.inletSource = "Auto";
@@ -163,6 +164,7 @@ namespace AeroFlow.UI
             else if (_guideWind != null)
             {
                 float speed = _guideWind.settings.inletVelocity < 45f ? 60f : 30f;
+                _guideWind.settings.fixedAirspeed = true;
                 _guideWind.settings.inletVelocity = speed;
                 _workspace.panel.visualTree.Q<Slider>("inlet-velocity-slider")?.SetValueWithoutNotify(speed);
                 _guideWind.ResetSimulation();
@@ -187,8 +189,8 @@ namespace AeroFlow.UI
             string state = paused ? "PAUSED" : "RUNNING";
             if (rotor)
             {
-                _studyTitle.text = $"ROTOR   /   {state}    Setpoint  {_guideRotor.settings.angularVelocityRPM:F0} rpm";
-                _studyValues.text = _guideRotor.TryGetDiagnostics(out var data)
+                _studyTitle.text = $"ROTOR   /   {state}   {_guideRotor.settings.angularVelocityRPM:F0} rpm   |   {_guideRotor.ShaftTurns:F2} rev";
+                _studyValues.text = _guideRotor.MovingParts == 0 ? "No moving part. Enable Rotate with shaft in Model." : _guideRotor.TryGetDiagnostics(out var data)
                     ? $"Mean speed  {data.meanVelocity:F2} m/s     Pressure drop  {data.pressureDrop:F2} Pa"
                     : "Waiting for the first velocity field...";
                 return;

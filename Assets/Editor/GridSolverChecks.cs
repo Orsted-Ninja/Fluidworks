@@ -1,3 +1,4 @@
+using RotorStudy = AeroFlow.Sim3D.RotatingMachinery.RotatingMachinerySimulation3D;
 using UnityEngine.UIElements;
 using System;
 using UnityEngine;
@@ -30,6 +31,7 @@ public static class GridSolverChecks
         Near(AeroFlow.Managers.SimulationManager.EstimateTopSpeed(1f, 1f, 2f, 1000f, 0.01f,
             (2500f + 10f * UnityEngine.Physics.gravity.magnitude) * 50f), 50f);
         Near(AeroFlow.Managers.SimulationManager.EstimateTopSpeed(1f, 1f, 2f, 1000f, 0.01f, 0f), 0f);
+        CheckStudyPhysics();
         CheckModelViews();
         CheckWindReset();
         CheckPipeMask();
@@ -99,6 +101,26 @@ public static class GridSolverChecks
             UnityEngine.Object.DestroyImmediate(tube);
             UnityEngine.Object.DestroyImmediate(mesh);
         }
+    }
+
+    static void CheckStudyPhysics()
+    {
+        Near(AeroFlow.UI.WakeRake.Deficit(30f, 24f), 0.2f);
+        Near(AeroFlow.UI.WakeRake.Deficit(30f, 36f), -0.2f);
+        if (!float.IsNaN(AeroFlow.UI.WakeRake.Deficit(0f, 1f))) throw new Exception("Zero speed deficit");
+        Near(RotorStudy.FaceMoment(Vector3.right, Vector3.up, Vector3.forward, 20f, 0.25f), -5f);
+        Near(RotorStudy.FaceMoment(Vector3.right, Vector3.down, Vector3.forward, 20f, 0.25f), 5f);
+        Near(RotorStudy.LimitFrameTime(0.05f, -1500f, 1f, 0.2f, true) * 9000f, 1f);
+        float dt = RotorStudy.LimitFrameTime(0.05f, 1500f, 1f, 0.04f, false);
+        Near(dt * 1500f * Mathf.PI / 30f, 0.02f);
+        var history = new AeroFlow.Sim3D.PipeFlow.PipeFlowSimulation3D.FlowHistory();
+        string status = "";
+        for (int i = 0; i < 8; i++) status = history.Record(1, 1, 2, 100, 0);
+        if (!status.StartsWith("Stable") || !history.Record(1, 0.94f, 2, 100, 0).StartsWith("Unsettled"))
+            throw new Exception("Port imbalance history");
+        history.Clear();
+        if (!history.Record(1,1,2,100,0).StartsWith("Collecting")) throw new Exception("Stale flow history");
+        Debug.Log("Study physics checks passed.");
     }
 
     static void CheckModelViews()
@@ -189,13 +211,15 @@ public static class GridSolverChecks
         shader.SetVector("cellSize", h);
         shader.SetFloat("deltaTime", 0.25f);
         shader.SetFloat("viscosity", 0.5f);
+        if (!shader.IsSupported(shader.FindKernel("AdvectVelocity"))) throw new Exception("Advection kernel unavailable for " + shader.name);
         int diff = shader.FindKernel("DiffuseVelocity");
         int div = shader.FindKernel("ComputeDivergence");
         int jac = shader.FindKernel("JacobiPressure");
+        foreach (int k in new[] { div, jac }) shader.SetBuffer(k, "ObstacleMask", mask);
         if (shader.name == "PipeFlow3D")
         {
-            foreach (int k in new[] { diff, div, jac }) shader.SetBuffer(k, "ObstacleMask", mask);
-            foreach (int k in new[] { div, jac }) shader.SetBuffer(k, "OpeningMask", mask);
+            shader.SetBuffer(diff, "ObstacleMask", mask);
+            foreach (int k in new[] { diff, div, jac }) shader.SetBuffer(k, "OpeningMask", mask);
             shader.SetBuffer(jac, "OpeningTypes", mask);
 
             // Zero-time advection must preserve every cell, including edge cells.

@@ -291,6 +291,13 @@ void DiffuseVelocity(uint3 id : SV_DispatchThreadID)
     int3 c = int3(id.xyz);
     int idx = Flatten(c.x, c.y, c.z);
 
+    // Cap cells carry the assigned inlet or extrapolated outlet through this pass.
+    if (IsOpening(idx) && !IsWall(idx))
+    {
+        GridVelocityTmp[idx] = GridVelocity[idx];
+        return;
+    }
+
     if (IsWall(idx))
     {
         GridVelocityTmp[idx] = float3(0, 0, 0);
@@ -320,6 +327,13 @@ void VorticityConfinement(uint3 id : SV_DispatchThreadID)
     if (id.x >= (uint)gridSizeX || id.y >= (uint)gridSizeY || id.z >= (uint)gridSizeZ) return;
     int3 c = int3(id.xyz);
     int idx = Flatten(c.x, c.y, c.z);
+
+    // Cap cells carry the assigned inlet or extrapolated outlet through this pass.
+    if (IsOpening(idx) && !IsWall(idx))
+    {
+        GridVelocityTmp[idx] = GridVelocity[idx];
+        return;
+    }
 
     if (IsWall(idx))
     {
@@ -381,19 +395,18 @@ void ComputeDivergence(uint3 id : SV_DispatchThreadID)
     float3 vzp = GridVelocity[Flatten(czp.x, czp.y, czp.z)];
     float3 vzm = GridVelocity[Flatten(czm.x, czm.y, czm.z)];
 
-    // Continue the port velocity across its cap. Sampling the solid padding
-    // as zero here would create a spurious pressure loss at both ends.
-    if (IsOpening(idx))
-    {
-        float3 n = openingNormals[OpeningMask[idx] - 1].xyz;
-        float3 center = GridVelocity[idx];
-        if (n.x > 0 && IsWall(Flatten(cxp.x, cxp.y, cxp.z))) vxp.x = center.x;
-        if (n.x < 0 && IsWall(Flatten(cxm.x, cxm.y, cxm.z))) vxm.x = center.x;
-        if (n.y > 0 && IsWall(Flatten(cyp.x, cyp.y, cyp.z))) vyp.y = center.y;
-        if (n.y < 0 && IsWall(Flatten(cym.x, cym.y, cym.z))) vym.y = center.y;
-        if (n.z > 0 && IsWall(Flatten(czp.x, czp.y, czp.z))) vzp.z = center.z;
-        if (n.z < 0 && IsWall(Flatten(czm.x, czm.y, czm.z))) vzm.z = center.z;
-    }
+    // Shared interior face speed is the mean of the two neighboring cells.
+    // Mirror the normal component at an impermeable wall so its face flux
+    // is exactly zero. At the outer cap continue the port speed instead.
+    float3 n = 0;
+    if (IsOpening(idx)) n = openingNormals[OpeningMask[idx] - 1].xyz;
+    float3 center = GridVelocity[idx];
+    if (IsWall(Flatten(cxp.x, cxp.y, cxp.z))) vxp.x = n.x > 0.001 ? center.x : -center.x;
+    if (IsWall(Flatten(cxm.x, cxm.y, cxm.z))) vxm.x = n.x < -0.001 ? center.x : -center.x;
+    if (IsWall(Flatten(cyp.x, cyp.y, cyp.z))) vyp.y = n.y > 0.001 ? center.y : -center.y;
+    if (IsWall(Flatten(cym.x, cym.y, cym.z))) vym.y = n.y < -0.001 ? center.y : -center.y;
+    if (IsWall(Flatten(czp.x, czp.y, czp.z))) vzp.z = n.z > 0.001 ? center.z : -center.z;
+    if (IsWall(Flatten(czm.x, czm.y, czm.z))) vzm.z = n.z < -0.001 ? center.z : -center.z;
 
     float div = (vxp.x - vxm.x) / (2.0 * max(cellSize.x, 1e-3)) +
                 (vyp.y - vym.y) / (2.0 * max(cellSize.y, 1e-3)) +
@@ -469,7 +482,15 @@ void ProjectVelocity(uint3 id : SV_DispatchThreadID)
     float gradY = (NeighborPressure(cyp, idx) - NeighborPressure(cym, idx)) / (2.0 * max(cellSize.y, 1e-3));
     float gradZ = (NeighborPressure(czp, idx) - NeighborPressure(czm, idx)) / (2.0 * max(cellSize.z, 1e-3));
 
-    GridVelocity[idx] = GridVelocity[idx] - float3(gradX, gradY, gradZ);
+    // One-sided derivative at a pressure outlet with no exterior fluid cell.
+    float3 grad = float3(gradX, gradY, gradZ);
+    if (GetOpeningType(idx) == 2)
+    {
+        float3 n = openingNormals[OpeningMask[idx] - 1].xyz;
+        int3 outside = ClampCell(c + int3(sign(n) * step(0.5, abs(n))));
+        if (IsWall(Flatten(outside.x, outside.y, outside.z))) grad += n * dot(n,grad);
+    }
+    GridVelocity[idx] = GridVelocity[idx] - grad;
 }
 
 [numthreads(64, 1, 1)]
