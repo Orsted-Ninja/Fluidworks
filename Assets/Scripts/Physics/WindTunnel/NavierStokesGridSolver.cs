@@ -65,6 +65,8 @@ public class NavierStokesGridSolver : MonoBehaviour
     int obstacleSphereCount;
     int obstacleMaskSolidCount;
     bool initializeFreestream;
+    // Only for a frozen mesh and domain. ResetGrid before changing either.
+    public bool FixedObstacle { get; set; }
     int[] obstacleMaskData;
     GridDiagnosticsReadback readback = new GridDiagnosticsReadback();
     Vector3[] diagnosticsVelocityCache => readback.Velocity;
@@ -210,7 +212,8 @@ public class NavierStokesGridSolver : MonoBehaviour
         navierShader.SetVector("cellSize", cellSize);
         navierShader.SetVector("obstacleCenter", obstacleCenter);
         navierShader.SetVector("obstacleSize", obstacleSize);
-        UpdateObstacleProxyData(obstacleRoot, obstacleCenter, obstacleSize);
+        if (!FixedObstacle || initializeFreestream)
+            UpdateObstacleProxyData(obstacleRoot, obstacleCenter, obstacleSize);
         navierShader.SetInt("hasMeshMask", obstacleMaskSolidCount > 0 ? 1 : 0);
         navierShader.SetInt("initializeFreestream", initializeFreestream ? 1 : 0);
         initializeFreestream = false;

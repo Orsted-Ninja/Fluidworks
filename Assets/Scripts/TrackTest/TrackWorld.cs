@@ -254,6 +254,7 @@ namespace AeroFlow.TrackTest
             imported.localScale=Vector3.one*(5f/longest);
             imported.localRotation=Quaternion.Euler(0,bounds.size.x>bounds.size.z?90:180,0);
         }
+        public Transform BodyMesh => UseImport ? imported : demo;
         public void Flip()=>imported.Rotate(0,180,0);
         public void Resize(int width,int height)
         {
@@ -271,9 +272,16 @@ namespace AeroFlow.TrackTest
             imported.gameObject.SetActive(UseImport);
             car.localPosition=V(run.Position);
             car.localRotation=Quaternion.Euler(0,run.Heading*Mathf.Rad2Deg,0);
+            var pose=Quaternion.Euler(-run.Body.Pitch*Mathf.Rad2Deg,0,run.Body.Roll*Mathf.Rad2Deg);
+            demo.localRotation=pose;
+            demo.localPosition=Vector3.down*run.Body.Heave;
             spin=(spin+distance/.36f*Mathf.Rad2Deg)%360;
             for(int j=0;j<4;j++)
-                wheels[j].localRotation=Quaternion.Euler(0,j<2?run.Steering*Mathf.Rad2Deg:0,0)*Quaternion.Euler(spin,0,0);
+            {
+                var inverse=Quaternion.Inverse(pose);
+                wheels[j].localPosition=inverse*(new Vector3(j%2==0?-.87f:.87f,.37f,j<2?1.6f:-1.6f)-demo.localPosition);
+                wheels[j].localRotation=inverse*Quaternion.Euler(0,j<2?run.Steering*Mathf.Rad2Deg:0,0)*Quaternion.Euler(spin,0,0);
+            }
             Vector3 forward=V(run.Forward);
             camera.orthographic=Overhead;
             camera.orthographicSize=30;

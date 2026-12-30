@@ -108,6 +108,29 @@ public static class GridSolverChecks
     static void CheckTrack()
     {
         var run = new AeroFlow.TrackTest.CircuitRun();
+        var curve=new AeroFlow.TrackTest.TyreTable(new[]{"slip_deg,fy_over_fz","0,0","4,0.8","8,1.2","12,1"});
+        Near(curve.At(-6),-1); Near(curve.At(18),1);
+        bool rejected=false;
+        try { new AeroFlow.TrackTest.TyreTable(new[]{"slip_deg,fy_over_fz","0,0","4,1","4,2"}); }
+        catch(FormatException) { rejected=true; }
+        if(!rejected) throw new Exception("Duplicate tyre angle accepted");
+        run.Body.Table=curve;
+        float demand=0;
+        Near(run.Body.Force(0,6*Mathf.Deg2Rad,0,1.25f,ref demand).y/run.Body.Load[0],1);
+        run.Body.Table=null;
+        run.LateralG=.5f; run.LongitudinalG=.3f;
+        for(int i=0;i<600;i++) run.Body.UpdateLoads(run);
+        var loads=run.Body.Load;
+        float weight=run.Mass*9.81f;
+        if(Mathf.Abs(loads[0]+loads[1]+loads[2]+loads[3]-weight)>1 ||
+           Mathf.Abs(loads[0]+loads[2]-weight*(.5f+.5f*run.Body.Height/run.TrackWidth))>1 ||
+           Mathf.Abs(loads[0]+loads[1]-weight*(.5f-.3f*run.Body.Height/run.Wheelbase))>1)
+            throw new Exception("Suspension load transfer");
+        run.Reset();
+        run.WakeArea=10; run.WakeBlend=.5f;
+        run.Advance(0,0,0,false);
+        Near(run.EffectiveArea,1.25f*run.CdA);
+        run.Reset(); run.WakeBlend=0;
         var coast = new AeroFlow.TrackTest.CircuitRun { Efficiency = 0 };
         for (int i = 0; i < 240; i++)
         {

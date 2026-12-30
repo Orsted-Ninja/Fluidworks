@@ -12,6 +12,8 @@ namespace AeroFlow.TrackTest
         public float Length => arc[Count];
         public float Mass = 850, Power = 350, Efficiency = .92f, Wheelbase = 3.2f, Rolling = .015f;
         public float Density = 1.225f, CdA = .85f, DownArea = 2.2f, Grip = 1.25f, TrackWidth = 1.7f;
+        public readonly Chassis Body=new Chassis();
+        public float WakeArea, WakeBlend, EffectiveArea;
         public float TargetKph = 74;
         public Vector2 Position;
         public Vector2 Forward => new Vector2(Mathf.Sin(Heading), Mathf.Cos(Heading));
@@ -57,6 +59,8 @@ namespace AeroFlow.TrackTest
             Lost = InvalidLap = LastInvalid = false;
             Laps = 0;
             Clearance = HalfWidth - TrackWidth/2;
+            WakeArea=0; EffectiveArea=CdA;
+            Body.Reset(this);
         }
 
         // Nearest projection is independent of the driver. Guidance never writes the pose.
@@ -115,28 +119,34 @@ namespace AeroFlow.TrackTest
             Drive = Mathf.Clamp01(throttle);
             Brake = Mathf.Clamp01(brake);
             float q = .5f * Density * (u*u + v*v);
-            Drag = q * CdA;
+            EffectiveArea=WakeArea>0 ? Mathf.Lerp(CdA,Mathf.Clamp(WakeArea,.5f*CdA,1.5f*CdA),WakeBlend) : CdA;
+            Drag = q * EffectiveArea;
             Downforce = q * DownArea;
             float grass = Mathf.Clamp01(-Clearance / .85f);
-            float normal = Mathf.Max(Mass*Gravity + Downforce,0);
-            float limit = Mathf.Max(1, Mathf.Lerp(Grip, .36f, grass) * normal);
-            // Symmetric bicycle, equal static axle loads and drive distribution.
-            // Friction circle at each axle. Slip angles regularized near standstill.
-            float half = Wheelbase*.5f;
-            float requested = Mathf.Min(Power*1000*Efficiency / Mathf.Max(u, 5), Mass*12) * Drive
-                              - Brake*Mass*15;
-            float longitudinal = Mathf.Clamp(requested, -limit, limit);
-            float lateralCap = .5f*Mathf.Sqrt(Mathf.Max(0,limit*limit-longitudinal*longitudinal));
-            float stiffness = 9f*normal*.5f;
-            float front = stiffness*(Steering*Mathf.Clamp01(u/5) - Mathf.Atan2(v+half*r,Mathf.Max(u,5)));
-            float rear = -stiffness*Mathf.Atan2(v-half*r,Mathf.Max(u,5));
-            Demand = Mathf.Sqrt(requested*requested+4*Mathf.Max(front*front,rear*rear))/limit;
-            front = Mathf.Clamp(front,-lateralCap,lateralCap);
-            rear = Mathf.Clamp(rear,-lateralCap,lateralCap);
-            float resistance = Drag + normal*(Rolling + grass*.12f);
-            float ax = (longitudinal - resistance - front*Mathf.Sin(Steering))/Mass;
-            float ay = (front*Mathf.Cos(Steering) + rear)/Mass;
-            float yawAccel = half*(front*Mathf.Cos(Steering)-rear)/(Mass*Wheelbase*Wheelbase*.22f);
+            Body.UpdateLoads(this);
+            float a=Wheelbase*(1-Body.Front), b=Wheelbase*Body.Front;
+            float mu=Mathf.Lerp(Grip,Mathf.Min(Grip,.36f),grass);
+            float requested=Mathf.Min(Power*1000*Efficiency/Mathf.Max(u,5),Mass*12)*Drive-Brake*Mass*15;
+            float fx=0, fy=0, moment=0, normal=0;
+            Demand=Body.FrontSlip=Body.RearSlip=0;
+            for(int i=0;i<4;i++)
+            {
+                float z=i<2?a:-b, x=(i%2==0?-.5f:.5f)*TrackWidth;
+                float steer=i<2?Steering:0;
+                float slip=steer*Mathf.Clamp01(u/5)-Mathf.Atan2(v+z*r,Mathf.Max(u-x*r,5));
+                if(i<2) Body.FrontSlip+=.5f*slip; else Body.RearSlip+=.5f*slip;
+                Vector2 f=Body.Force(i,slip,requested*.25f,mu,ref Demand);
+                float forward=f.x*Mathf.Cos(steer)-f.y*Mathf.Sin(steer);
+                float right=f.x*Mathf.Sin(steer)+f.y*Mathf.Cos(steer);
+                fx+=forward; fy+=right;
+                moment+=z*right-x*forward;
+                normal+=Body.Load[i];
+            }
+            float resistance=normal*(Rolling+grass*.12f);
+            float invSpeed=1/Mathf.Max(.01f,Mathf.Sqrt(u*u+v*v));
+            float ax=(fx-resistance-Drag*u*invSpeed)/Mass;
+            float ay=(fy-Drag*v*invSpeed)/Mass;
+            float yawAccel=moment/(Mass*Wheelbase*Wheelbase*.22f);
             Speed = Mathf.Max(0, u+(ax+v*r)*Step);
             SideSpeed = v+(ay-u*r)*Step;
             YawRate = r+yawAccel*Step;

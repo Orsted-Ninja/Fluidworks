@@ -22,7 +22,14 @@ namespace AeroFlow.TrackTest
         readonly TrackWorld world;
         readonly Action close;
         readonly string source;
-        Image image;
+        TrackWake wake;
+        Image image, wakeMap;
+        Label chassis, wakeLabel, tyre;
+        Button wakeButton;
+        TextField curvePath;
+        bool editingPath;
+        VisualElement wakePanel;
+        Chassis body=>run.Body;
         VisualElement map, fill, force;
         Label speed, condition, forces, timing, hint, status, driver;
         Button guide, pause, view;
@@ -42,6 +49,9 @@ namespace AeroFlow.TrackTest
             if(model!=null && wind.settings.vehicle!=null)
             {
                 var v=wind.settings.vehicle;
+                body.Height=Mathf.Clamp(v.cgHeightMeters,.1f,1);
+                body.Front=Mathf.Clamp(v.frontWeightDistribution,.25f,.75f);
+                body.AeroFront=Mathf.Clamp01(v.frontAeroBalance);
                 run.Mass=Mathf.Clamp(v.massKg,100,12000);
                 run.Power=Mathf.Clamp(v.enginePowerKw,0,2000);
                 run.Efficiency=Mathf.Clamp01(v.drivetrainEfficiency);
@@ -163,6 +173,7 @@ namespace AeroFlow.TrackTest
             bar.style.alignItems=Align.Center;
             var title=Text(bar,"TRACK TEST",17,Blue,true);
             title.style.flexGrow=1;
+            wakeButton=ButtonFor(bar,"Live CFD",()=>SetWake(wake==null));
             guide=ButtonFor(bar,"Guided lap",()=>SetGuided(!guided));
             pause=ButtonFor(bar,"Pause",TogglePause);
             view=ButtonFor(bar,"Overhead",ToggleCamera);
@@ -192,6 +203,13 @@ namespace AeroFlow.TrackTest
             map.style.width=133; map.style.height=144;
             map.style.backgroundColor=glass;
             map.generateVisualContent+=PaintMap;
+            wakePanel=Box(viewport); Pin(wakePanel,14,164);
+            wakePanel.style.backgroundColor=glass; Pad(wakePanel,6);
+            wakePanel.style.display=DisplayStyle.None;
+            wakeMap=new Image();
+            wakeMap.style.width=144; wakeMap.style.height=72;
+            wakePanel.Add(wakeMap);
+            wakeLabel=Text(wakePanel,"",11,White);
             var info=Box(viewport); info.style.position=Position.Absolute;
             info.style.right=14; info.style.top=14; info.style.backgroundColor=glass; Pad(info,12);
             driver=Text(info,"",12,Blue,true);
@@ -216,6 +234,8 @@ namespace AeroFlow.TrackTest
             Text(side,"LIVE TELEMETRY",12,Blue,true);
             forces=Text(side,"",14,White);
             forces.style.marginTop=7;
+            chassis=Text(side,"",12,Muted);
+            chassis.style.marginTop=6;
             hint=Text(side,"",12,Muted); hint.style.marginTop=7; hint.style.height=40;
             var setup=Text(side,"VEHICLE   /   LOCAL COPY",12,Blue,true);
             setup.style.marginTop=15;
@@ -226,12 +246,13 @@ namespace AeroFlow.TrackTest
                 Button toggle=null;
                 toggle=ButtonFor(models,"Test chassis",()=>
                 {
-                    world.UseImport=!world.UseImport;
+                    world.UseImport=!world.UseImport; RestartWake();
                     toggle.text=world.UseImport?"Test chassis":"Tunnel body";
                 });
-                ButtonFor(models,"Flip body",()=>{ world.UseImport=true; world.Flip(); toggle.text="Test chassis"; });
+                ButtonFor(models,"Flip body",()=>{ world.UseImport=true; world.Flip(); RestartWake(); toggle.text="Test chassis"; });
             }
             Control(side,"Guide km/h",30,175,run.TargetKph,v=>run.TargetKph=v,0);
+            Control(side,"Wake mix %",0,100,0,v=>run.WakeBlend=v*.01f,0);
             Control(side,"Tyre grip",.35f,2,run.Grip,v=>run.Grip=v);
             Control(side,"Downforce m2",-1,6,run.DownArea,v=>run.DownArea=v);
             Control(side,"Drag CdA m2",.01f,Mathf.Max(2,run.CdA),run.CdA,v=>run.CdA=v);
@@ -239,11 +260,77 @@ namespace AeroFlow.TrackTest
             Control(side,"Efficiency %",0,100,run.Efficiency*100,v=>run.Efficiency=v*.01f,0);
             Control(side,"Mass kg",100,Mathf.Max(2600,run.Mass),run.Mass,v=>run.Mass=v,0);
             Text(side,$"Wheelbase {run.Wheelbase:F2} m   /   Track {run.TrackWidth:F2} m\nAir {run.Density:G4} kg/m3   /   Crr {run.Rolling:G3}",12,Muted);
-            Text(side,"Flat-road bicycle model. Grip and downforce area are assumptions. Positive area adds tyre load. The body is a visual reference only.",12,Muted).style.marginTop=10;
+            Text(side,"SUSPENSION   /   PER WHEEL",12,Blue,true).style.marginTop=12;
+            Control(side,"Spring kN/m",15,160,body.Spring,v=>body.Spring=v,0);
+            Control(side,"Damp kNs/m",.5f,12,body.Damping,v=>body.Damping=v,1);
+            Control(side,"CG height m",.1f,1,body.Height,v=>body.Height=v);
+            Control(side,"Front mass %",25,75,100*body.Front,v=>body.Front=.01f*v,0);
+            Control(side,"Front aero %",0,100,100*body.AeroFront,v=>body.AeroFront=.01f*v,0);
+            Text(side,"LATERAL TYRE CURVE",12,Blue,true).style.marginTop=12;
+            tyre=Text(side,"Brush estimate",12,White);
+            Text(side,"Paste local CSV path or try example",12,Muted);
+            curvePath=new TextField { maxLength=1024 };
+            curvePath.style.width=218;
+            curvePath.RegisterCallback<FocusInEvent>(_=>{
+                editingPath=true;
+                if(!paused) TogglePause();
+            });
+            curvePath.RegisterCallback<FocusOutEvent>(_=>editingPath=false);
+            side.Add(curvePath);
+            var actions=Box(side,true);
+            ButtonFor(actions,"Load",LoadTyre);
+            ButtonFor(actions,"Example",()=>{
+                if(!paused) TogglePause();
+                ApplyTyre(new TyreTable(Resources.Load<TextAsset>("TrackTyreExample").text.Trim().Replace("\r","").Split('\n')));
+                tyre.text+="   /   synthetic";
+                status.text="Example curve loaded. Press P to resume.";
+            });
+            ButtonFor(actions,"Brush",()=>{ ApplyTyre(null); ShowKeys(); });
+            Text(side,"CSV header  slip_deg,fy_over_fz\nStart at 0,0. Grip caps both models.\n\nLive CFD samples a frozen body. Orange indicates slower air. Wake mix blends an experimental drag proxy limited to 0.5-1.5 times baseline CdA. Zero keeps baseline. Downforce and grip are assumptions.",12,Muted).style.marginTop=10;
             var footer=Box(root);
             Pad(footer,9);
             status=Text(footer,"",13,White,true);
             ShowKeys();
+        }
+        void ApplyTyre(TyreTable table)
+        {
+            body.Table=table;
+            tyre.text=table?.Id??"Brush estimate";
+            if(run.Clock>0) run.InvalidLap=true;
+        }
+        void LoadTyre()
+        {
+            if(!paused) TogglePause();
+            try
+            {
+                string path=curvePath.value.Trim().Trim('"');
+                if(path.Length<4 || !char.IsLetter(path[0]) || path[1]!=':' ||
+                   (path[2]!='\\' && path[2]!='/') || !path.EndsWith(".csv",StringComparison.OrdinalIgnoreCase))
+                    throw new FormatException("Paste a full local .csv path.");
+                if(new FileInfo(path).Length>65536) throw new FormatException("Maximum file size is 64 KiB.");
+                ApplyTyre(new TyreTable(File.ReadAllLines(path)));
+                root.Focus();
+                status.text="Loaded "+tyre.text+"   /   Press P to resume";
+            }
+            catch(Exception ex) { status.text="Tyre unchanged. "+ex.Message; }
+        }
+        void RestartWake()
+        {
+            if(wake!=null) SetWake(true);
+        }
+        void SetWake(bool enable)
+        {
+            if(run.Clock>0 && run.WakeBlend>0) run.InvalidLap=true;
+            wake?.Dispose(); wake=null;
+            if(enable && SystemInfo.supportsComputeShaders)
+            {
+                world.Render(0);
+                wake=new TrackWake(world.BodyMesh,run);
+            }
+            else if(enable) status.text="Live CFD needs GPU compute support.";
+            wakeMap.image=wake?.Map;
+            wakePanel.style.display=wake==null?DisplayStyle.None:DisplayStyle.Flex;
+            wakeButton.text=wake==null?"Live CFD":"Stop CFD";
         }
         void ShowKeys()=>status.text="W  Accelerate     S  Brake     A / D  Steer     G  Guide     C  Camera     P  Pause     R  Reset     Esc  Exit";
         void SetGuided(bool enabled)
@@ -256,7 +343,7 @@ namespace AeroFlow.TrackTest
         void ToggleCamera() { world.Overhead=!world.Overhead; view.text=world.Overhead?"Chase":"Overhead"; }
         void Reset()
         {
-            trial++; steps=0; run.Reset(); accumulator=traveled=0;
+            trial++; steps=0; run.Reset(); RestartWake(); accumulator=traveled=0;
             paused=false; pause.text="Pause"; refresh=0;
             ShowKeys();
         }
@@ -290,6 +377,12 @@ namespace AeroFlow.TrackTest
 
         public void Tick()
         {
+            if(editingPath)
+            {
+                if(Input.GetKeyDown(KeyCode.Return)) LoadTyre();
+                if(Input.GetKeyDown(KeyCode.Escape)) root.Focus();
+                return;
+            }
             if(Input.GetKeyDown(KeyCode.Escape)) { close(); return; }
             if(Input.GetKeyDown(KeyCode.R)) Reset();
             if(Input.GetKeyDown(KeyCode.G)) SetGuided(!guided);
@@ -306,6 +399,11 @@ namespace AeroFlow.TrackTest
             }
             if(!paused && !run.Lost && (run.Clock>0 || throttle>0 || guided))
             {
+                if(wake!=null)
+                {
+                    try { wake.Advance(); }
+                    catch(Exception ex) { SetWake(false); status.text="CFD stopped. "+ex.Message; Debug.LogException(ex); }
+                }
                 accumulator+=Mathf.Min(Time.unscaledDeltaTime,.1f);
                 while(accumulator>=CircuitRun.Step && !run.Lost)
                 {
@@ -332,15 +430,18 @@ namespace AeroFlow.TrackTest
             condition.style.color=color; fill.style.backgroundColor=color;
             fill.style.width=Length.Percent(Mathf.Clamp01(run.Demand)*100);
             forces.text=$"Lateral   {run.LateralG:+0.00;-0.00;0.00} g     Accel   {run.LongitudinalG:F2} g\nDrag   {run.Drag:F0} N      Down   {run.Downforce:F0} N\nEdge margin   {run.Clearance:F2} m\nSteer   {run.Steering*Mathf.Rad2Deg:F1} deg     Brake   {run.Brake:P0}";
+            var loads=body.Load;
+            chassis.text=$"Roll {body.Roll*Mathf.Rad2Deg:F1} deg    Pitch {body.Pitch*Mathf.Rad2Deg:F1} deg\nWheel N      L        /        R\nFront     {loads[0]:F0}        /     {loads[1]:F0}\nRear      {loads[2]:F0}        /     {loads[3]:F0}";
+            if(wake!=null) wakeLabel.text=$"{wake.Status}\nUsed CdA {run.EffectiveArea:F2} m2";
             hint.text=run.Lost?"Beyond runoff. Reset to the start.":run.Clearance<0?"Wheel outside the white line. Reduced grip.":run.InvalidLap?"Lap excluded after an excursion or setup edit.":run.Demand>=1?"Tyre limit reached. Ease off and straighten.":run.Clock==0?"Press W to drive or choose Guided lap.":"Grip circle shows lateral and forward acceleration.";
             map.MarkDirtyRepaint(); force.MarkDirtyRepaint();
         }
-        const string Header="run,time_s,lap,distance_m,x_m,z_m,speed_mps,steer_deg,throttle,brake,lateral_g,longitudinal_g,edge_margin_m,grip_demand,drag_N,downforce_N,guided,mass_kg,power_kW,efficiency,mu,CdA_m2,downforce_area_m2,rho_kgm3,Crr,wheelbase_m,track_width_m";
+        const string Header="run,time_s,lap,distance_m,x_m,z_m,speed_mps,steer_deg,throttle,brake,lateral_g,longitudinal_g,edge_margin_m,grip_demand,drag_N,downforce_N,guided,mass_kg,power_kW,efficiency,mu,CdA_m2,downforce_area_m2,rho_kgm3,Crr,wheelbase_m,track_width_m,roll_deg,pitch_deg,heave_m,FL_N,FR_N,RL_N,RR_N,front_slip_deg,rear_slip_deg,spring_kNm,damper_kNsm,cg_height_m,front_mass_fraction,front_aero_fraction,tyre,cfd_on,wake_area_m2,wake_mix,effective_CdA_m2";
         int trial=1;
         void Sample()
         {
             if(log.Count>=36000) log.Dequeue();
-            log.Enqueue(FormattableString.Invariant($"{trial},{run.Clock:F3},{run.Laps+1},{run.Station:F3},{run.Position.x:F4},{run.Position.y:F4},{run.Speed:F4},{run.Steering*Mathf.Rad2Deg:F3},{run.Drive:F3},{run.Brake:F3},{run.LateralG:F4},{run.LongitudinalG:F4},{run.Clearance:F3},{run.Demand:F3},{run.Drag:F3},{run.Downforce:F3},{guided},{run.Mass},{run.Power},{run.Efficiency},{run.Grip},{run.CdA},{run.DownArea},{run.Density},{run.Rolling},{run.Wheelbase},{run.TrackWidth}"));
+            log.Enqueue(FormattableString.Invariant($"{trial},{run.Clock:F3},{run.Laps+1},{run.Station:F3},{run.Position.x:F4},{run.Position.y:F4},{run.Speed:F4},{run.Steering*Mathf.Rad2Deg:F3},{run.Drive:F3},{run.Brake:F3},{run.LateralG:F4},{run.LongitudinalG:F4},{run.Clearance:F3},{run.Demand:F3},{run.Drag:F3},{run.Downforce:F3},{guided},{run.Mass},{run.Power},{run.Efficiency},{run.Grip},{run.CdA},{run.DownArea},{run.Density},{run.Rolling},{run.Wheelbase},{run.TrackWidth},{body.Roll*Mathf.Rad2Deg:F4},{body.Pitch*Mathf.Rad2Deg:F4},{body.Heave:F5},{body.Load[0]:F2},{body.Load[1]:F2},{body.Load[2]:F2},{body.Load[3]:F2},{body.FrontSlip*Mathf.Rad2Deg:F3},{body.RearSlip*Mathf.Rad2Deg:F3},{body.Spring},{body.Damping},{body.Height},{body.Front},{body.AeroFront},{body.Table?.Id??"brush"},{wake!=null},{run.WakeArea},{run.WakeBlend},{run.EffectiveArea}"));
         }
         void Export()
         {
@@ -361,6 +462,7 @@ namespace AeroFlow.TrackTest
             disposed=true;
             root.RemoveFromHierarchy();
             foreach(var b in suspended) if(b!=null) b.enabled=true;
+            wake?.Dispose();
             world.Dispose();
         }
     }
