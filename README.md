@@ -25,7 +25,7 @@
 
 ## 🚀 Downloads
 
-Check out the [Releases](https://github.com/Orsted-Ninja/Fluidworks/releases) for our latest builds:
+[Download FluidWorks for Windows x64](https://github.com/Orsted-Ninja/Fluidworks/releases/latest/download/FluidWorks-Windows-x64.zip) or read the [release notes](https://github.com/Orsted-Ninja/Fluidworks/releases/latest).
 - 🖥️ **Windows Build**: Fully featured desktop experience with video export capabilities. **(Primary Build)**
 
 *(Note: An experimental Android APK test build is also available in the repository files under the `Builds` folder, but is not included in the main release due to its size).*
@@ -86,9 +86,9 @@ It includes:
 ## 🏎️ Quick Start
 
 ### Using the Pre-Compiled Release (Recommended)
-1. Download the latest **Windows Build** ZIP from the [Releases](https://github.com/Orsted-Ninja/Fluidworks/releases) page.
+1. Download the [Windows x64 ZIP](https://github.com/Orsted-Ninja/Fluidworks/releases/latest/download/FluidWorks-Windows-x64.zip).
 2. Extract the ZIP file to a folder on your computer.
-3. Double-click the main executable (`Aeroflow.exe`) to launch the application.
+3. Open the extracted folder and run **`FluidWorks.exe`**. Keep the included folders and DLLs beside it. Unity Editor is unnecessary.
 4. Use the Home screen to choose a simulation template.
 5. Load a 3D model if the selected mode supports runtime geometry.
 6. Adjust settings in the Properties panel, and use the View/Simulation tabs to control playback!
